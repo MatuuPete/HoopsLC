@@ -30,6 +30,27 @@ function makePlayer(overrides: Partial<Player> & Pick<Player, 'id' | 'positions'
   }
 }
 
+/**
+ * Whether each bench player can back up a different position (up to five;
+ * past five the extra spots take anyone). Brute force over every matching.
+ */
+function benchCoversPositions(bench: Player[]): boolean {
+  const need = Math.min(bench.length, 5)
+  function match(index: number, used: Set<string>, matched: number): boolean {
+    if (matched === need) return true
+    if (index === bench.length) return false
+    for (const position of bench[index].positions) {
+      if (used.has(position)) continue
+      used.add(position)
+      const ok = match(index + 1, used, matched + 1)
+      used.delete(position)
+      if (ok) return true
+    }
+    return match(index + 1, used, matched)
+  }
+  return match(0, new Set(), 0)
+}
+
 describe('findBestLineup', () => {
   it('ranks by total power (offense + defense + awards) in power mode, not by salary', () => {
     const players: Player[] = [
@@ -600,7 +621,7 @@ describe('findBestLineup with a bench', () => {
     expect(benchIds(findBestLineup(players, 10000, { ...DEFAULT_PREFERENCES, benchSize: 0 }))).toEqual([])
   })
 
-  it('fills the bench with the strongest remaining players at any position, counting their salary', () => {
+  it('fills the bench with the strongest remaining players, counting their salary', () => {
     const players = [
       ...startingFive(),
       makePlayer({ id: 'e-pg', positions: ['PG'], currentSalary: 90 }),
@@ -635,7 +656,7 @@ describe('findBestLineup with a bench', () => {
       makePlayer({ id: 'pg-star', positions: ['PG'], baseSalary: 500, currentSalary: 300 }),
       makePlayer({ id: 'pg-cheap', positions: ['PG'], baseSalary: 100, currentSalary: 150 }),
       makePlayer({ id: 'bench-a', positions: ['SF'], currentSalary: 50 }),
-      makePlayer({ id: 'bench-b', positions: ['SF'], currentSalary: 50 }),
+      makePlayer({ id: 'bench-b', positions: ['PF'], currentSalary: 50 }),
     ]
 
     const result = findBestLineup(players, 1000, { ...DEFAULT_PREFERENCES, benchSize: 2 })
@@ -740,6 +761,69 @@ describe('findBestLineup with a bench', () => {
     expect(result.slots.find((s) => s.position === 'PG')?.player.id).toBe('pg-pref')
     expect(benchIds(result)).toEqual(['pg'])
   })
+
+  /**
+   * Weak backups at every position, and five strong players who cover only
+   * PG, SG, SF and PF between them (s-combo is PG/SG, like a Tyrese Proctor).
+   */
+  function coveragePool(): Player[] {
+    return [
+      ...startingFive(),
+      makePlayer({ id: 'b-sg', positions: ['SG'], currentSalary: 12 }),
+      makePlayer({ id: 'b-sf', positions: ['SF'], currentSalary: 10 }),
+      makePlayer({ id: 'b-c', positions: ['C'], currentSalary: 10 }),
+      makePlayer({ id: 's-combo', positions: ['PG', 'SG'], currentSalary: 90 }),
+      makePlayer({ id: 's-pf', positions: ['PF'], currentSalary: 80 }),
+      makePlayer({ id: 's-sfpf', positions: ['SF', 'PF'], currentSalary: 70 }),
+      makePlayer({ id: 's-pg', positions: ['PG'], currentSalary: 60 }),
+      makePlayer({ id: 's-pf2', positions: ['PF'], currentSalary: 50 }),
+    ]
+  }
+
+  it('covers every position with a five-player bench, even over stronger players who double up', () => {
+    // The five strongest leave C uncovered, so the backup center takes s-pf2's spot.
+    const result = findBestLineup(coveragePool(), 10000, { ...DEFAULT_PREFERENCES, benchSize: 5 })
+    expect(benchIds(result)).toEqual(['b-c', 's-combo', 's-pf', 's-pg', 's-sfpf'])
+  })
+
+  it('backs up a different position with each player on a smaller bench', () => {
+    const players = [
+      ...startingFive(),
+      makePlayer({ id: 'pf-a', positions: ['PF'], currentSalary: 90 }),
+      makePlayer({ id: 'pf-b', positions: ['PF'], currentSalary: 85 }),
+      makePlayer({ id: 'c-weak', positions: ['C'], currentSalary: 5 }),
+    ]
+    const result = findBestLineup(players, 10000, { ...DEFAULT_PREFERENCES, benchSize: 2 })
+    expect(benchIds(result)).toEqual(['c-weak', 'pf-a'])
+  })
+
+  it('lets a sixth bench spot take anyone once all five positions are covered', () => {
+    const result = findBestLineup(coveragePool(), 10000, { ...DEFAULT_PREFERENCES, benchSize: 6 })
+    expect(benchIds(result)).toEqual(['b-c', 's-combo', 's-pf', 's-pf2', 's-pg', 's-sfpf'])
+  })
+
+  it('reports bench_too_small when no one is left to back up a position', () => {
+    const players = coveragePool().filter((p) => p.id !== 'b-c')
+    const result = findBestLineup(players, 10000, { ...DEFAULT_PREFERENCES, benchSize: 5 })
+    expect(result.success).toBe(false)
+    if (result.success || result.reason !== 'bench_too_small') throw new Error('expected bench_too_small')
+    expect(result.maxBenchSize).toBe(4)
+  })
+
+  it('reports bench_preferred_positions when players set to Bench overlap', () => {
+    const players = [
+      ...startingFive(),
+      makePlayer({ id: 'c-1', positions: ['C'] }),
+      makePlayer({ id: 'c-2', positions: ['C'] }),
+      makePlayer({ id: 'pg-2', positions: ['PG'] }),
+    ]
+    const result = findBestLineup(players, 10000, {
+      ...DEFAULT_PREFERENCES,
+      benchSize: 3,
+      preferredBenchPlayerIds: ['c-1', 'c-2'],
+    })
+    expect(result).toEqual({ success: false, reason: 'bench_preferred_positions', playerIds: ['c-1', 'c-2'] })
+  })
 })
 
 describe('findBestLineup with a bench, against brute force', () => {
@@ -754,7 +838,7 @@ describe('findBestLineup with a bench, against brute force', () => {
         const legends = players.filter((p) => used.has(p.id) && p.xTier === 'legend').length
         if (!(xCount === 1 || (extraLegendX && xCount === 2 && legends >= 1))) return
         const rest = players.filter((p) => !used.has(p.id) && !p.isXPlayer)
-        pickBench(rest, 0, benchSize, cost, value, 0)
+        pickBench(rest, 0, benchSize, cost, value, 0, [])
         return
       }
       for (const p of players) {
@@ -764,14 +848,23 @@ describe('findBestLineup with a bench, against brute force', () => {
         used.delete(p.id)
       }
     }
-    function pickBench(rest: Player[], from: number, left: number, cost: number, starters: number, bench: number) {
+    function pickBench(
+      rest: Player[],
+      from: number,
+      left: number,
+      cost: number,
+      starters: number,
+      bench: number,
+      chosen: Player[],
+    ) {
       if (left === 0) {
-        if (cost > cap) return
+        if (cost > cap || !benchCoversPositions(chosen)) return
         if (!best || starters > best[0] || (starters === best[0] && bench > best[1])) best = [starters, bench]
         return
       }
       for (let i = from; i < rest.length; i++) {
-        pickBench(rest, i + 1, left - 1, cost + rest[i].baseSalary, starters, bench + rest[i].offense + rest[i].defense)
+        const p = rest[i]
+        pickBench(rest, i + 1, left - 1, cost + p.baseSalary, starters, bench + p.offense + p.defense, [...chosen, p])
       }
     }
     pickStarters(0, new Set(), 0, 0, 0)
@@ -815,6 +908,49 @@ describe('findBestLineup with a bench, against brute force', () => {
       expect(result.bench).toHaveLength(benchSize)
       expect(result.totalBaseSalary).toBeLessThanOrEqual(cap)
     }
+  })
+
+  it('matches brute force on random pools with a bench of four to six', () => {
+    let seed = 11
+    const rand = (n: number) => {
+      seed = (seed * 16807) % 2147483647
+      return seed % n
+    }
+
+    let filled = 0
+    for (let trial = 0; trial < 80; trial++) {
+      const players: Player[] = Array.from({ length: 11 + rand(2) }, (_, i) => {
+        const isXPlayer = i < 2
+        return makePlayer({
+          id: `p${i}`,
+          positions: [...new Set([positions[rand(5)], positions[rand(5)]])],
+          isXPlayer,
+          baseSalary: 50 + rand(200),
+          offense: 10 + rand(90),
+          defense: 10 + rand(90),
+        })
+      })
+      const benchSize = 4 + rand(3)
+      const cap = 1500 + rand(1500)
+
+      const expected = bruteForce(players, cap, benchSize)
+      const result = findBestLineup(players, cap, { ...DEFAULT_PREFERENCES, benchSize })
+
+      if (!expected) {
+        expect(result.success, `trial ${trial}`).toBe(false)
+        continue
+      }
+      filled++
+      expect(result.success, `trial ${trial}`).toBe(true)
+      if (!result.success) continue
+      const power = (p: Player) => p.offense + p.defense
+      expect(result.slots.reduce((s, slot) => s + power(slot.player), 0), `trial ${trial} starters`).toBe(expected[0])
+      expect(result.bench.reduce((s, p) => s + power(p), 0), `trial ${trial} bench`).toBe(expected[1])
+      expect(benchCoversPositions(result.bench), `trial ${trial} coverage`).toBe(true)
+      expect(result.totalBaseSalary).toBeLessThanOrEqual(cap)
+    }
+    // Enough trials must actually field a bench for this to test anything.
+    expect(filled).toBeGreaterThan(10)
   })
 
   it('matches brute force on random small pools during a Legend X event', () => {
@@ -960,7 +1096,7 @@ describe('findBestLineup with Team Big 3', () => {
         makePlayer({ id: 'd3', positions: ['SF'], catalogPlayerId: 'd3', offense: 200, defense: 100 }),
         makePlayer({ id: 'b1', positions: ['PF'], catalogPlayerId: 'b1', offense: 20, defense: 10 }),
         makePlayer({ id: 'b2', positions: ['C'], catalogPlayerId: 'b2', offense: 20, defense: 10 }),
-        makePlayer({ id: 'b3', positions: ['C'], catalogPlayerId: 'b3', offense: 20, defense: 10 }),
+        makePlayer({ id: 'b3', positions: ['SF'], catalogPlayerId: 'b3', offense: 20, defense: 10 }),
         makePlayer({ id: 'x', positions: ['C'], isXPlayer: true }),
         makePlayer({ id: 'pf', positions: ['PF'], offense: 100, defense: 100 }),
       ]
@@ -1031,7 +1167,7 @@ describe('findBestLineup with Team Big 3', () => {
       makePlayer({ id: 'd3', positions: ['SF'], catalogPlayerId: 'd3' }),
       makePlayer({ id: 'b1', positions: ['PF'], catalogPlayerId: 'b1' }),
       makePlayer({ id: 'b2', positions: ['C'], catalogPlayerId: 'b2' }),
-      makePlayer({ id: 'b3', positions: ['C'], catalogPlayerId: 'b3' }),
+      makePlayer({ id: 'b3', positions: ['PF'], catalogPlayerId: 'b3' }),
       makePlayer({ id: 'x', positions: ['C'], isXPlayer: true }),
       makePlayer({ id: 'filler', positions: ['SF'], currentSalary: 300 }),
     ]
@@ -1043,7 +1179,7 @@ describe('findBestLineup with Team Big 3', () => {
       ['b2', 'BOS'],
       ['b3', 'BOS'],
     ])
-    // The filler outranks d3 at SF, so d3, b2 and b3 all need bench spots.
+    // The filler outranks d3 at SF and x takes C, so d3, b2 and one of b1/b3 need bench spots.
     const preferences = { ...DEFAULT_PREFERENCES, benchSize: 3 }
 
     const two = findBestLineup(players, 10000, { ...preferences, big3: { maxCount: 2, stars } })
@@ -1109,7 +1245,7 @@ describe('findBestLineup with Team Big 3', () => {
       }
       function pickBench(rest: Player[], from: number, left: number, cost: number, starters: Player[], bench: Player[]) {
         if (left === 0) {
-          if (cost > cap) return
+          if (cost > cap || !benchCoversPositions(bench)) return
           const [sb, bb] = bestBonus(starters, bench, stars, maxCount)
           const total: [number, number] = [
             starters.reduce((s, p) => s + power(p), 0) + sb,
@@ -1276,7 +1412,7 @@ describe('findBestLineup with Super Big 3', () => {
           if (!required.every((id) => starters.some((p) => p.id === id))) return
           const bonus = starters.map(superBonus).sort((a, b) => b - a).slice(0, 3).reduce((a, b) => a + b, 0)
           const rest = players.filter((p) => !starters.includes(p) && !p.isXPlayer)
-          pickBench(rest, 0, benchSize, cost, starters.reduce((s, p) => s + power(p), 0) + bonus, 0)
+          pickBench(rest, 0, benchSize, cost, starters.reduce((s, p) => s + power(p), 0) + bonus, 0, [])
           return
         }
         for (const p of players) {
@@ -1284,14 +1420,23 @@ describe('findBestLineup with Super Big 3', () => {
           pickStarters(slot + 1, [...starters, p], cost + p.baseSalary)
         }
       }
-      function pickBench(rest: Player[], from: number, left: number, cost: number, starters: number, bench: number) {
+      function pickBench(
+        rest: Player[],
+        from: number,
+        left: number,
+        cost: number,
+        starters: number,
+        bench: number,
+        chosen: Player[],
+      ) {
         if (left === 0) {
-          if (cost > cap) return
+          if (cost > cap || !benchCoversPositions(chosen)) return
           if (!best || starters > best[0] || (starters === best[0] && bench > best[1])) best = [starters, bench]
           return
         }
         for (let i = from; i < rest.length; i++) {
-          pickBench(rest, i + 1, left - 1, cost + rest[i].baseSalary, starters, bench + power(rest[i]))
+          const p = rest[i]
+          pickBench(rest, i + 1, left - 1, cost + p.baseSalary, starters, bench + power(p), [...chosen, p])
         }
       }
       pickStarters(0, [], 0)

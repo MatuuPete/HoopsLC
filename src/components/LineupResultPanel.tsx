@@ -485,16 +485,28 @@ export function LineupResultPanel({
     )
   }
 
+  if (!result.success && result.reason === 'bench_preferred_positions') {
+    const names = result.playerIds.map((id) => players.find((p) => p.id === id)?.name ?? id).join(', ')
+    return (
+      <Notice title="Your Bench picks overlap">
+        {names} are set to Bench, but they can't each back up a different position. Each bench player
+        covers a different position (past five, the extra spot takes anyone). Clear Bench on one of
+        them and calculate again.
+      </Notice>
+    )
+  }
+
   if (!result.success && result.reason === 'bench_too_small') {
     const { requestedBenchSize, maxBenchSize } = result
     return (
       <Notice title="Not enough players for the bench">
         You asked for a {requestedBenchSize}-player bench, but after the starting five{' '}
         {maxBenchSize === 0
-          ? 'no regular players are left'
-          : `only ${maxBenchSize} regular player${maxBenchSize === 1 ? ' is' : 's are'} left`}
-        . X Players can't sit on the bench. Pick a smaller bench, or free up players you set to Out
-        or used in a saved lineup.
+          ? 'no regular players are left for it'
+          : `the players left can only fill a ${maxBenchSize}-player bench`}
+        . Each bench player backs up a different position (past five, the extra spot takes anyone),
+        and X Players can't sit on the bench. Pick a smaller bench, or free up players you set to
+        Out or used in a saved lineup.
       </Notice>
     )
   }

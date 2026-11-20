@@ -44,6 +44,70 @@ function slotBit(position: Position): number {
 
 const FULL_MASK = (1 << POSITIONS.length) - 1
 
+/**
+ * The bench is filled position by position: each bench player backs up a
+ * different position, so a five-player bench covers PG, SG, SF, PF and C,
+ * and any spot past five takes anyone. A bench state is the positions
+ * covered so far (a mask, like the starters') plus how many of those extra
+ * spots are taken. States are numbered densely; state 0 is the empty bench.
+ */
+interface BenchLayout {
+  /** Bench players in each state. */
+  count: number[]
+  /** next[state][i]: the state after a player covers POSITIONS[i], or -1 if it's covered or the bench is full. */
+  next: number[][]
+  /** The state after a player takes an extra spot, or -1 if there is none left. */
+  extra: number[]
+  /** final[k]: the states a k-player bench can finish in (k = 0..benchSize). */
+  final: number[][]
+}
+
+function makeBenchLayout(benchSize: number): BenchLayout {
+  const extras = Math.max(0, benchSize - POSITIONS.length)
+  const covered = (k: number) => Math.min(k, POSITIONS.length)
+  const index = new Map<number, number>()
+  const states: { mask: number; extra: number }[] = []
+  const key = (mask: number, extra: number) => extra * (FULL_MASK + 1) + mask
+  for (let extra = 0; extra <= extras; extra++) {
+    for (let mask = 0; mask <= FULL_MASK; mask++) {
+      if (popcount(mask) + extra > benchSize) continue
+      index.set(key(mask, extra), states.length)
+      states.push({ mask, extra })
+    }
+  }
+  const count = states.map((s) => popcount(s.mask) + s.extra)
+  const next = states.map(({ mask, extra }) =>
+    POSITIONS.map((_, i) => (mask & (1 << i) ? -1 : (index.get(key(mask | (1 << i), extra)) ?? -1))),
+  )
+  const extra = states.map((s) => index.get(key(s.mask, s.extra + 1)) ?? -1)
+  const final = Array.from({ length: benchSize + 1 }, (_, k) =>
+    states.flatMap((s, i) => (popcount(s.mask) === covered(k) && s.extra === k - covered(k) ? [i] : [])),
+  )
+  return { count, next, extra, final }
+}
+
+/** A bench without the position rule: the state is just how many spots are taken. */
+function makeCountLayout(benchSize: number): BenchLayout {
+  const count = Array.from({ length: benchSize + 1 }, (_, k) => k)
+  return {
+    count,
+    next: count.map(() => POSITIONS.map(() => -1)),
+    extra: count.map((k) => (k < benchSize ? k + 1 : -1)),
+    final: count.map((k) => [k]),
+  }
+}
+
+/** The bench states `player` can move a bench in `state` to. */
+function benchMoves(layout: BenchLayout, state: number, player: Player): number[] {
+  const moves: number[] = []
+  for (const position of player.positions) {
+    const to = layout.next[state][POSITIONS.indexOf(position)]
+    if (to >= 0) moves.push(to)
+  }
+  if (layout.extra[state] >= 0) moves.push(layout.extra[state])
+  return moves
+}
+
 interface Cell {
   costCents: number
   value: number
@@ -96,6 +160,7 @@ function mergeFrontier(existing: Frontier, candidates: Cell[]): Frontier {
 interface Scoring {
   preferences: LineupPreferences
   benchSize: number
+  bench: BenchLayout
   starterScale: number
   extraLegendX: boolean
   /** Big 3 bonuses for the run in progress, by player id. */
@@ -114,7 +179,7 @@ function makeScoring(players: Player[], preferences: LineupPreferences): Scoring
   // A locked Super Big 3 is boosted like a Big 3; otherwise the DP picks whom to boost.
   const bonuses = new Map(players.filter((p) => locked.includes(p.id)).map((p) => [p.id, superBig3Bonus(p)]))
   const boostLimit = preferences.superBig3 && locked.length === 0 ? SUPER_BIG3_SIZE : 0
-  const base = { preferences, benchSize, extraLegendX, bonuses, boostLimit }
+  const base = { preferences, benchSize, bench: makeBenchLayout(benchSize), extraLegendX, bonuses, boostLimit }
   if (benchSize === 0) return { ...base, starterScale: 1 }
   // Sized as if every player had the largest bonus (Team Big 3's 25% tops the
   // Super Big 3's 22%), so the scale holds in every run.
@@ -155,7 +220,11 @@ type ValueBound = (starters: number, bench: number, budgetCents: number) => numb
 
 const BOUND_STEP_CENTS = 1000
 
-/** Builds a ValueBound over `players` scored without Big 3 bonuses, by a cardinality knapsack. */
+/**
+ * Builds a ValueBound over `players` by a cardinality knapsack. Team Big 3
+ * bonuses are left out (their players are placed before the DP runs), but a
+ * starter the DP may give the Super Big 3 bonus counts with it.
+ */
 function makeValueBound(players: Player[], scoring: Scoring, capCents: number): ValueBound {
   const steps = Math.floor(capCents / BOUND_STEP_CENTS)
   const width = steps + 1
@@ -166,7 +235,10 @@ function makeValueBound(players: Player[], scoring: Scoring, capCents: number): 
 
   for (const player of players) {
     const cost = Math.floor(toCents(player.baseSalary) / BOUND_STEP_CENTS)
-    const asStarter = starterValue(player, scoring)
+    const asStarter = Math.max(
+      starterValue(player, scoring),
+      scoring.boostLimit > 0 ? boostedStarterValue(player, scoring) : -Infinity,
+    )
     const asBench = benchValue(player, scoring)
     // Descending order reads only cells this player hasn't touched yet.
     for (let starters = POSITIONS.length; starters >= 0; starters--) {
@@ -186,6 +258,59 @@ function makeValueBound(players: Player[], scoring: Scoring, capCents: number): 
 
   return (starters, bench, budgetCents) =>
     budgetCents < 0 ? -Infinity : table[row(starters, bench) + Math.min(steps, Math.floor(budgetCents / BOUND_STEP_CENTS))]
+}
+
+/** Index of a DP state in a flat array (see makeRestBound). */
+function stateIndex(mask: number, xState: number, bench: number, benchStates: number): number {
+  return (mask * X_STATES.length + xState) * benchStates + bench
+}
+
+/**
+ * rest[i][state]: the most value players[i..] can still add to finish a
+ * lineup in `state` (a stateIndex), ignoring the cap, or -Infinity if they
+ * can't finish it at all. Unlike ValueBound it knows positions, the bench's
+ * position rule and the X Player limit, so it's tight when the cap is loose.
+ * The DP reads rest[i + 1] for points it has just added player i to.
+ */
+function makeRestBound(players: Player[], scoring: Scoring, boostable: boolean): Float64Array[] {
+  const { bench: layout, benchSize, extraLegendX } = scoring
+  const benchStates = layout.count.length
+  const index = (mask: number, xState: number, bench: number) => stateIndex(mask, xState, bench, benchStates)
+  const rest: Float64Array[] = new Array(players.length + 1)
+  let after = new Float64Array((FULL_MASK + 1) * X_STATES.length * benchStates).fill(-Infinity)
+  for (const xState of finalXStates(extraLegendX)) {
+    for (const bench of layout.final[benchSize]) after[index(FULL_MASK, xState, bench)] = 0
+  }
+  rest[players.length] = after
+
+  for (let i = players.length - 1; i >= 0; i--) {
+    const player = players[i]
+    const asStarter = boostable
+      ? Math.max(starterValue(player, scoring), boostedStarterValue(player, scoring))
+      : starterValue(player, scoring)
+    const asBench = benchValue(player, scoring)
+    const bits = player.positions.map(slotBit)
+    const moves = layout.count.map((_, bench) => (player.isXPlayer ? [] : benchMoves(layout, bench, player)))
+    const here = after.slice()
+    for (let mask = 0; mask <= FULL_MASK; mask++) {
+      for (const xState of X_STATES) {
+        const destXState = nextXState(xState, player, extraLegendX)
+        for (let bench = 0; bench < benchStates; bench++) {
+          let best = here[index(mask, xState, bench)]
+          if (destXState !== null) {
+            for (const bit of bits) {
+              if (!(mask & bit)) best = Math.max(best, asStarter + after[index(mask | bit, destXState, bench)])
+            }
+          }
+          for (const to of moves[bench]) best = Math.max(best, asBench + after[index(mask, xState, to)])
+          here[index(mask, xState, bench)] = best
+        }
+      }
+    }
+    rest[i] = here
+    after = here
+  }
+  return rest
 }
 
 /** A lineup value to beat, and the ceiling that shows which points can't. */
@@ -223,7 +348,7 @@ function extend(
 
 /**
  * dp[mask][xState][bench] = the Pareto frontier reachable using `players`,
- * where `bench` counts bench spots filled. It starts from `seeds` instead
+ * where `bench` is a BenchLayout state. It starts from `seeds` instead
  * of always starting empty — this is how required starters, preferred
  * bench players and Big 3 players get folded in: their slots/cost/value are
  * baked into each seed before this DP runs, over the remaining players only.
@@ -231,7 +356,8 @@ function extend(
  * required-player assignment.
  *
  * Each player either sits out, fills one open starting slot, or (regular
- * players only) takes a bench spot. xState (see xRule) tracks the X Players
+ * players only) takes a bench spot: backing up a position the bench hasn't
+ * covered yet, or an extra spot past five. xState (see xRule) tracks the X Players
  * fielded so far, so a lineup never takes more than the limit. Moves read
  * from a snapshot taken before the player, so no player is used twice.
  *
@@ -242,8 +368,15 @@ function extend(
  *
  * Points that can't finish under `maxCostCents` are dropped as they appear.
  * Pass Infinity to keep them, which is only needed to find the cheapest
- * lineup when nothing fits. With `pruning`, points that can't reach its
- * minValue are dropped too.
+ * lineup when nothing fits, so then each frontier keeps only its cheapest
+ * point (the strongest at that price). That's exact for the cheapest
+ * lineup: adding a player keeps cheapest-then-strongest order. With
+ * `pruning`, points that can't reach its minValue are dropped too.
+ *
+ * Under a real cap only the full `benchSize` result is wanted, so points
+ * the remaining players can't finish into one (see makeRestBound) are
+ * dropped as well. Over Infinity every bench size is kept, since the
+ * cap_too_low and bench_too_small reports read them all.
  */
 function runAssignmentDp(
   players: Player[],
@@ -253,10 +386,16 @@ function runAssignmentDp(
   pruning: Pruning | null = null,
   boosts: { left: number; seedStarters: number } | null = null,
 ): Frontier[][][] {
-  const { benchSize, extraLegendX } = scoring
+  const { benchSize, extraLegendX, bench: layout } = scoring
+  const benchStates = layout.count.length
+  const cheapestOnly = maxCostCents === Infinity
+  const merge = (existing: Frontier, candidates: Cell[]) => {
+    const merged = mergeFrontier(existing, candidates)
+    return cheapestOnly && merged.length > 1 ? merged.slice(0, 1) : merged
+  }
   const dp: Frontier[][][] = []
   for (let mask = 0; mask <= FULL_MASK; mask++) {
-    dp[mask] = X_STATES.map(() => Array.from({ length: benchSize + 1 }, () => []))
+    dp[mask] = X_STATES.map(() => Array.from({ length: benchStates }, () => []))
   }
   for (const seed of seeds) {
     dp[seed.mask][seed.xState][seed.bench] = mergeFrontier(dp[seed.mask][seed.xState][seed.bench], [seed.cell])
@@ -269,22 +408,30 @@ function runAssignmentDp(
   const cheapestSum = [0]
   for (const cost of costs) cheapestSum.push(cheapestSum[cheapestSum.length - 1] + cost)
   function limitFor(mask: number, bench: number): number {
-    const open = POSITIONS.length - popcount(mask) + benchSize - bench
+    const open = POSITIONS.length - popcount(mask) + benchSize - layout.count[bench]
     return maxCostCents - (cheapestSum[open] ?? Infinity)
   }
-  function ceilingFor(mask: number, bench: number): ((costCents: number) => number) | null {
+  const restBound = cheapestOnly ? null : makeRestBound(players, scoring, !!boosts)
+  /** The most players after the current one can add to a point in this state; -Infinity if it can't finish. */
+  let restAfter: Float64Array | null = null
+  const restFor = (mask: number, xState: number, bench: number) =>
+    restAfter ? restAfter[stateIndex(mask, xState, bench, benchStates)] : Infinity
+  function ceilingFor(mask: number, bench: number, rest: number): ((costCents: number) => number) | null {
     if (!pruning) return null
     const starters = POSITIONS.length - popcount(mask)
-    return (costCents) => pruning.bound(starters, benchSize - bench, maxCostCents - costCents)
+    const benchLeft = benchSize - layout.count[bench]
+    return (costCents) => Math.min(rest, pruning.bound(starters, benchLeft, maxCostCents - costCents))
   }
   const minValue = pruning?.minValue ?? -Infinity
 
-  for (const player of players) {
+  for (const [i, player] of players.entries()) {
     const cost = toCents(player.baseSalary)
     const asStarter = starterValue(player, scoring)
     const asBoosted = boosts ? boostedStarterValue(player, scoring) : 0
     const asBench = benchValue(player, scoring)
     const bits = player.positions.map((p) => ({ position: p, bit: slotBit(p) }))
+    const moves = layout.count.map((_, bench) => (player.isXPlayer ? [] : benchMoves(layout, bench, player)))
+    restAfter = restBound ? restBound[i + 1] : null
     const before = dp.map((byXState) => byXState.map((byBench) => [...byBench]))
 
     for (let mask = 0; mask <= FULL_MASK; mask++) {
@@ -293,7 +440,7 @@ function runAssignmentDp(
         // null: the lineup is out of X Player room, so this player can't start.
         const destXState = nextXState(xState, player, extraLegendX)
 
-        for (let bench = 0; bench <= benchSize; bench++) {
+        for (let bench = 0; bench < benchStates; bench++) {
           const sourceFrontier = before[mask][xState][bench]
           if (sourceFrontier.length === 0) continue
 
@@ -301,6 +448,8 @@ function runAssignmentDp(
             for (const { position, bit } of bits) {
               if (mask & bit) continue
               const destMask = mask | bit
+              const rest = restFor(destMask, destXState, bench)
+              if (rest === -Infinity) continue
               const candidates = extend(
                 sourceFrontier,
                 player,
@@ -308,29 +457,31 @@ function runAssignmentDp(
                 cost,
                 boosted ? asBoosted : asStarter,
                 limitFor(destMask, bench),
-                ceilingFor(destMask, bench),
+                ceilingFor(destMask, bench, rest),
                 minValue,
                 boosted,
               )
               if (candidates.length === 0) continue
-              dp[destMask][destXState][bench] = mergeFrontier(dp[destMask][destXState][bench], candidates)
+              dp[destMask][destXState][bench] = merge(dp[destMask][destXState][bench], candidates)
             }
           }
 
-          // X Players never sit on the bench.
-          if (!player.isXPlayer && bench < benchSize) {
+          // X Players never sit on the bench, so they have no moves here.
+          for (const to of moves[bench]) {
+            const rest = restFor(mask, xState, to)
+            if (rest === -Infinity) continue
             const candidates = extend(
               sourceFrontier,
               player,
               'bench',
               cost,
               asBench,
-              limitFor(mask, bench + 1),
-              ceilingFor(mask, bench + 1),
+              limitFor(mask, to),
+              ceilingFor(mask, to, rest),
               minValue,
             )
             if (candidates.length === 0) continue
-            dp[mask][xState][bench + 1] = mergeFrontier(dp[mask][xState][bench + 1], candidates)
+            dp[mask][xState][to] = merge(dp[mask][xState][to], candidates)
           }
         }
       }
@@ -394,22 +545,24 @@ interface Seed {
   xState: number
   /** Super Big 3 boosts already used by the seed's starters. */
   boost: number
+  /** A BenchLayout state. */
   bench: number
   cell: Cell
 }
 
 /**
- * The starting point for the DP: required starters in their slots, then
- * preferred bench players. The required starters must already fit the X
- * Player limit (findBestLineup checks this up front). Starters in
- * `boostedIds` get the Super Big 3 bonus the DP is choosing.
+ * The starting points for the DP: required starters in their slots, then
+ * preferred bench players, one seed per way to fit them on the bench. The
+ * required starters must already fit the X Player limit (findBestLineup
+ * checks this up front). Starters in `boostedIds` get the Super Big 3 bonus
+ * the DP is choosing.
  */
 function buildSeed(
   assignment: LineupSlot[],
   benchPlayers: Player[],
   scoring: Scoring,
   boostedIds: string[] = [],
-): Seed {
+): Seed[] {
   let mask = 0
   let xState = X_NONE
   let cell: Cell = BASE_CELL
@@ -426,16 +579,26 @@ function buildSeed(
       source: cell,
     }
   }
-  for (const player of benchPlayers) {
-    cell = {
-      costCents: cell.costCents + toCents(player.baseSalary),
-      value: cell.value + benchValue(player, scoring),
-      player,
-      slot: 'bench',
-      source: cell,
-    }
+  return placeOnBench({ mask, xState, boost: boostedIds.length, bench: 0, cell }, benchPlayers, scoring)
+}
+
+/** `seed` with `player` added to its bench, once for every bench spot they can take. */
+function benchSeeds(seed: Seed, player: Player, scoring: Scoring): Seed[] {
+  const cell: Cell = {
+    costCents: seed.cell.costCents + toCents(player.baseSalary),
+    value: seed.cell.value + benchValue(player, scoring),
+    player,
+    slot: 'bench',
+    source: seed.cell,
   }
-  return { mask, xState, boost: boostedIds.length, bench: benchPlayers.length, cell }
+  return benchMoves(scoring.bench, seed.bench, player).map((bench) => ({ ...seed, bench, cell }))
+}
+
+/** `seed` with all of `players` on its bench, every way they fit (none if they can't). */
+function placeOnBench(seed: Seed, players: Player[], scoring: Scoring): Seed[] {
+  if (players.length === 0) return [seed]
+  const [player, ...rest] = players
+  return benchSeeds(seed, player, scoring).flatMap((next) => placeOnBench(next, rest, scoring))
 }
 
 /**
@@ -448,7 +611,7 @@ function buildSeeds(assignment: LineupSlot[], benchPlayers: Player[], scoring: S
   for (const { player } of assignment) {
     for (const subset of [...subsets]) if (subset.length < scoring.boostLimit) subsets.push([...subset, player.id])
   }
-  return subsets.map((boosted) => buildSeed(assignment, benchPlayers, scoring, boosted))
+  return subsets.flatMap((boosted) => buildSeed(assignment, benchPlayers, scoring, boosted))
 }
 
 /**
@@ -476,15 +639,8 @@ function placeForced(seed: Seed, forced: Player[], scoring: Scoring): Seed[] {
       seeds.push(...placeForced({ ...seed, mask: seed.mask | bit, xState, cell }, rest, scoring))
     }
   }
-  if (!player.isXPlayer && seed.bench < scoring.benchSize) {
-    const cell: Cell = {
-      costCents: seed.cell.costCents + cost,
-      value: seed.cell.value + benchValue(player, scoring),
-      player,
-      slot: 'bench',
-      source: seed.cell,
-    }
-    seeds.push(...placeForced({ ...seed, bench: seed.bench + 1, cell }, rest, scoring))
+  if (!player.isXPlayer) {
+    for (const next of benchSeeds(seed, player, scoring)) seeds.push(...placeForced(next, rest, scoring))
   }
   return seeds
 }
@@ -619,6 +775,11 @@ export function findBestLineup(
   const scoring = makeScoring(players, preferences)
   const { benchSize } = scoring
 
+  const emptySeed: Seed = { mask: 0, xState: X_NONE, boost: 0, bench: 0, cell: BASE_CELL }
+  if (placeOnBench(emptySeed, benchPlayers, scoring).length === 0) {
+    return { success: false, reason: 'bench_preferred_positions', playerIds: benchPlayers.map((p) => p.id) }
+  }
+
   // A Big 3 only pays off when its three players share a lineup, which the
   // per-player DP can't see. So the DP runs once per candidate set of Big 3s
   // (always including none), with those players forced in and boosted, and
@@ -641,17 +802,21 @@ export function findBestLineup(
   const bonusPower = (big3s: Big3[]) =>
     [...big3BonusMap(big3s, players).values()].reduce((sum, b) => sum + b.offense + b.defense, 0)
   big3Sets.sort((a, b) => a.length === 0 ? -1 : b.length === 0 ? 1 : bonusPower(b) - bonusPower(a))
-  const bound = big3Sets.length > 1 ? makeValueBound(players, scoring, capCents) : null
+  const bound = big3Sets.length > 1 || benchSize > 0 ? makeValueBound(players, scoring, capCents) : null
 
-  /** Final-state frontiers for one required-player assignment: a full five with each bench size. */
+  /**
+   * Final-state frontiers for one required-player assignment: a full five
+   * with each bench size. `base` swaps in another bench layout.
+   */
   function fullFivesFor(
     assignment: LineupSlot[],
     maxCostCents: number,
     big3s: Big3[] = [],
     minValue = -Infinity,
+    base: Scoring = scoring,
   ): Frontier[] {
     // Without Big 3s, keep the scoring's own bonuses (a locked Super Big 3).
-    const runScoring: Scoring = big3s.length > 0 ? { ...scoring, bonuses: big3BonusMap(big3s, players) } : scoring
+    const runScoring: Scoring = big3s.length > 0 ? { ...base, bonuses: big3BonusMap(big3s, players) } : base
     const placedIds = new Set([...assignment.map((s) => s.player.id), ...benchPlayers.map((p) => p.id)])
     const forced = players.filter((p) => runScoring.bonuses.has(p.id) && !placedIds.has(p.id))
     const pruning = bound && minValue > -Infinity ? { bound, minValue } : null
@@ -661,7 +826,11 @@ export function findBestLineup(
       (s) =>
         !pruning ||
         s.cell.value +
-          pruning.bound(POSITIONS.length - popcount(s.mask), benchSize - s.bench, maxCostCents - s.cell.costCents) >=
+          pruning.bound(
+            POSITIONS.length - popcount(s.mask),
+            benchSize - base.bench.count[s.bench],
+            maxCostCents - s.cell.costCents,
+          ) >=
           minValue,
     )
     if (seeds.length === 0) return Array.from({ length: benchSize + 1 }, () => [])
@@ -684,32 +853,62 @@ export function findBestLineup(
       const boosts =
         runScoring.boostLimit > 0 ? { left: runScoring.boostLimit - boost, seedStarters: assignment.length } : null
       const byXState = runAssignmentDp(sortedPlayers, runScoring, group, maxCostCents, pruning, boosts)[FULL_MASK]
-      // Every X state a finished lineup may end in, merged into one frontier per bench size.
-      for (let bench = 0; bench <= benchSize; bench++) {
-        for (const x of finalXStates(extraLegendX)) merged[bench] = mergeFrontier(merged[bench], byXState[x][bench])
+      // Every X state and bench state a finished lineup may end in, merged into one frontier per bench size.
+      for (let size = 0; size <= benchSize; size++) {
+        for (const bench of base.bench.final[size]) {
+          for (const x of finalXStates(extraLegendX)) merged[size] = mergeFrontier(merged[size], byXState[x][bench])
+        }
       }
     }
     return merged
   }
 
-  let bestFeasible: Cell | null = null
-  let bestBig3s: Big3[] = []
+  interface Best {
+    cell: Cell
+    big3s: Big3[]
+  }
 
-  for (const big3s of big3Sets) {
-    for (const assignment of seedAssignments) {
-      const minValue = bestFeasible?.value ?? -Infinity
-      const feasibleCell = bestUnderCap(fullFivesFor(assignment, capCents, big3s, minValue)[benchSize], capCents)
-      if (
-        feasibleCell &&
-        (!bestFeasible ||
-          feasibleCell.value > bestFeasible.value ||
-          (feasibleCell.value === bestFeasible.value && feasibleCell.costCents < bestFeasible.costCents))
-      ) {
-        bestFeasible = feasibleCell
-        bestBig3s = big3s
+  /** The strongest lineup under the cap with `base`'s bench layout, or `start` if none beats it. */
+  function search(base: Scoring, start: Best | null): Best | null {
+    let best = start
+    for (const big3s of big3Sets) {
+      for (const assignment of seedAssignments) {
+        const minValue = best?.cell.value ?? -Infinity
+        const cell = bestUnderCap(fullFivesFor(assignment, capCents, big3s, minValue, base)[benchSize], capCents)
+        if (
+          cell &&
+          (!best ||
+            cell.value > best.cell.value ||
+            (cell.value === best.cell.value && cell.costCents < best.cell.costCents))
+        ) {
+          best = { cell, big3s }
+        }
       }
     }
+    return best
   }
+
+  /**
+   * Tracking which positions the bench covers multiplies the DP's states, so
+   * first solve without that rule, which is much faster. The rule only takes
+   * lineups away, so if that answer's bench happens to cover the positions it
+   * is the answer, and if nothing fits there, nothing fits with the rule
+   * either. Otherwise its starting five with the best covering bench is a
+   * lineup to beat, which lets the full search drop most points early.
+   */
+  function searchWithBench(): Best | null {
+    if (benchSize === 0) return search(scoring, null)
+    const relaxed = search({ ...scoring, bench: makeCountLayout(benchSize) }, null)
+    if (!relaxed) return null
+    const { slots, bench } = reconstruct(relaxed.cell)
+    if (placeOnBench(emptySeed, bench, scoring).length > 0) return relaxed
+    const cell = bestUnderCap(fullFivesFor(slots, capCents, relaxed.big3s)[benchSize], capCents)
+    return search(scoring, cell ? { cell, big3s: relaxed.big3s } : null)
+  }
+
+  const best = searchWithBench()
+  const bestFeasible = best?.cell ?? null
+  const bestBig3s = best?.big3s ?? []
 
   if (!bestFeasible) {
     // Nothing fits, so explain why using the first assignment (and any locked

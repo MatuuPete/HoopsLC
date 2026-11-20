@@ -98,7 +98,8 @@ const STEPS: Step[] = [
           <li>
             <Ui>Bench</Ui>: turn it on to add 1 to 6 bench players after the starting five. Your best
             five still comes first, with enough cap held back for the full bench, which then gets the
-            strongest players left. Bench players can play any position, but X Players only start.
+            strongest players left. Each bench player backs up a different position, so a five-player
+            bench covers PG, SG, SF, PF and C, and a sixth spot takes anyone. X Players only start.
           </li>
           <li>
             <Ui>Legend X event</Ui>: turn it on while an event lets you field an extra Legend X. The

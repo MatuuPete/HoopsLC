@@ -103,7 +103,8 @@ export interface LineupPreferences {
   /**
    * Bench spots to fill after the starting five; 0 or absent means no bench.
    * The starting five always ranks first, and the bench is the strongest
-   * that still fits under the same cap.
+   * that still fits under the same cap. Each bench player backs up a
+   * different position, so five cover PG, SG, SF, PF and C; a sixth is anyone.
    */
   benchSize?: number
   /**
@@ -201,6 +202,16 @@ export interface LineupBenchPreferredOverflow {
   benchSize: number
 }
 
+/**
+ * The players set to Bench can't each back up a different position (for
+ * example two centers on a two-player bench).
+ */
+export interface LineupBenchPreferredPositions {
+  success: false
+  reason: 'bench_preferred_positions'
+  playerIds: string[]
+}
+
 /** A locked Super Big 3 player is set to Out or already in a saved lineup. */
 export interface LineupSuperBig3Unavailable {
   success: false
@@ -227,5 +238,6 @@ export type LineupResult =
   | LineupXPlayersConflict
   | LineupBenchTooSmall
   | LineupBenchPreferredOverflow
+  | LineupBenchPreferredPositions
   | LineupSuperBig3Unavailable
   | LineupBig3LockedUnavailable
