@@ -3,7 +3,16 @@ import { createPortal } from 'react-dom'
 import { downloadUrl, signClipFileUrls, type ClipFile } from '../data/clipsApi'
 import { fileExtension, formatBytes, isImage, previewKind } from '../data/clipFiles'
 import type { StagedFile } from '../data/useClips'
-import { EmptyTextError, copyContent, copyImage, loadFileContent, type Block, type FileContent } from '../lib/fileText'
+import {
+  EmptyTextError,
+  copyBlocks,
+  copyImage,
+  loadFileContent,
+  type Block,
+  type ContentKind,
+  type CopyFormat,
+} from '../lib/fileText'
+import { DocumentView } from './DocumentView'
 import { IconButton } from './ui'
 
 const focusRing =
@@ -61,6 +70,7 @@ const externalPath = <path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11.5 9.5v3a1 1 0 0 1
 const chevronLeft = <path d="M10 3.5 5.5 8l4.5 4.5" {...stroke} strokeWidth={1.6} />
 const chevronRight = <path d="M6 3.5 10.5 8 6 12.5" {...stroke} strokeWidth={1.6} />
 const checkPath = <path d="m3.5 8.5 3 3 6-7" {...stroke} strokeWidth={1.6} />
+const chevronDown = <path d="m4 6 4 4 4-4" {...stroke} strokeWidth={1.6} />
 const copyPath = (
   <>
     <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" {...stroke} />
@@ -180,74 +190,33 @@ function Unavailable({ file, message }: { file: ClipFile; message: string }) {
   )
 }
 
-/** Tables longer than this show their first rows only; Copy still takes them all. */
-const MAX_RENDER_ROWS = 1000
+type DocKind = ContentKind
 
-function TableBlock({ rows }: { rows: string[][] }) {
-  const shown = rows.length > MAX_RENDER_ROWS ? rows.slice(0, MAX_RENDER_ROWS) : rows
-  return (
-    <div className="overflow-x-auto rounded-lg border border-border">
-      <table className="min-w-full border-collapse text-sm">
-        <tbody>
-          {shown.map((row, r) => (
-            <tr key={r} className={r === 0 ? 'bg-white/[0.05] font-medium' : 'even:bg-white/[0.02]'}>
-              {row.map((cell, c) => (
-                <td
-                  key={c}
-                  className="whitespace-pre-wrap border-b border-r border-border px-3 py-1.5 align-top text-text last:border-r-0"
-                >
-                  {cell}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {shown !== rows && (
-        <p className="border-t border-border px-3 py-2 text-xs text-muted">
-          Showing the first {MAX_RENDER_ROWS.toLocaleString()} of {rows.length.toLocaleString()} rows. Copy takes
-          them all.
-        </p>
-      )}
-    </div>
-  )
+/** Which reader turns this file into a document, if any. */
+function docKind(file: ClipFile): DocKind | null {
+  const kind = previewKind(file)
+  return kind === 'text' || kind === 'pdf' || kind === 'docx' ? kind : null
 }
 
-function BlocksView({ content }: { content: FileContent }) {
-  if (content.mono) {
-    const text = content.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('\n\n')
-    return (
-      <pre className="h-full w-full max-w-5xl select-text overflow-auto whitespace-pre-wrap break-words rounded-xl border border-border bg-panel p-5 font-mono text-[13px] leading-relaxed text-text sm:p-6">
-        {text}
-      </pre>
-    )
-  }
-  return (
-    <div className="h-full w-full max-w-5xl select-text overflow-auto rounded-xl border border-border bg-panel p-5 sm:p-8">
-      <div className="flex flex-col gap-5">
-        {content.blocks.map((block: Block, i) =>
-          block.type === 'table' ? (
-            <TableBlock key={i} rows={block.rows} />
-          ) : (
-            <p key={i} className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-text">
-              {block.text}
-            </p>
-          ),
-        )}
-      </div>
-    </div>
-  )
-}
-
-/** A text file, CSV as a table, or a PDF's text and tables — all selectable. */
-function TextPreview({ url, file, kind }: { url: string; file: ClipFile; kind: 'text' | 'pdf' }) {
-  const [state, setState] = useState<FileContent | 'loading' | 'error'>('loading')
+/** A text file, CSV, Word document or a PDF's text — selectable and copyable with formatting. */
+function DocumentPreview({
+  url,
+  file,
+  kind,
+  onMessage,
+}: {
+  url: string
+  file: ClipFile
+  kind: DocKind
+  onMessage: (message: string) => void
+}) {
+  const [state, setState] = useState<Block[] | 'loading' | 'error'>('loading')
 
   useEffect(() => {
     let cancelled = false
     setState('loading')
     loadFileContent(file, url, kind)
-      .then((content) => !cancelled && setState(content))
+      .then((blocks) => !cancelled && setState(blocks))
       .catch(() => !cancelled && setState('error'))
     return () => {
       cancelled = true
@@ -257,10 +226,10 @@ function TextPreview({ url, file, kind }: { url: string; file: ClipFile; kind: '
   }, [file.path, url, kind])
 
   if (state === 'loading') {
-    return <p className="animate-pulse text-sm text-muted">{kind === 'pdf' ? 'Reading text…' : 'Loading…'}</p>
+    return <p className="animate-pulse text-sm text-muted">{kind === 'text' ? 'Loading…' : 'Reading document…'}</p>
   }
-  if (state === 'error') return <Unavailable file={file} message="This file couldn't be loaded." />
-  if (state.blocks.length === 0) {
+  if (state === 'error') return <Unavailable file={file} message="This file couldn't be read." />
+  if (state.length === 0) {
     return (
       <Unavailable
         file={file}
@@ -268,10 +237,20 @@ function TextPreview({ url, file, kind }: { url: string; file: ClipFile; kind: '
       />
     )
   }
-  return <BlocksView content={state} />
+  return <DocumentView blocks={state} onMessage={onMessage} />
 }
 
-function ViewerStage({ file, url, pdfMode }: { file: ClipFile; url: string | undefined; pdfMode: PdfMode }) {
+function ViewerStage({
+  file,
+  url,
+  pdfMode,
+  onMessage,
+}: {
+  file: ClipFile
+  url: string | undefined
+  pdfMode: PdfMode
+  onMessage: (message: string) => void
+}) {
   const [failed, setFailed] = useState(false)
   useEffect(() => setFailed(false), [file.path])
 
@@ -291,7 +270,7 @@ function ViewerStage({ file, url, pdfMode }: { file: ClipFile; url: string | und
         />
       )
     case 'pdf':
-      if (pdfMode === 'text') return <TextPreview url={url} file={file} kind="pdf" />
+      if (pdfMode === 'text') return <DocumentPreview url={url} file={file} kind="pdf" onMessage={onMessage} />
       return (
         <iframe
           key={url}
@@ -300,6 +279,9 @@ function ViewerStage({ file, url, pdfMode }: { file: ClipFile; url: string | und
           className="h-full w-full max-w-5xl rounded-md border border-border bg-white"
         />
       )
+    case 'docx':
+    case 'text':
+      return <DocumentPreview url={url} file={file} kind={kind} onMessage={onMessage} />
     case 'video':
       return (
         <video
@@ -318,15 +300,43 @@ function ViewerStage({ file, url, pdfMode }: { file: ClipFile; url: string | und
           <audio key={url} src={url} controls onError={() => setFailed(true)} className="w-full" />
         </div>
       )
-    case 'text':
-      return <TextPreview url={url} file={file} kind="text" />
   }
 }
 
 type PdfMode = 'page' | 'text'
 type CopyState = 'idle' | 'working' | 'copied' | 'failed'
 
-/** Copies a text file's text, a PDF's text, or an image. */
+const PDF_MODE_KEY = 'clipboard.pdfMode'
+
+function readPdfMode(): PdfMode {
+  try {
+    return window.localStorage.getItem(PDF_MODE_KEY) === 'text' ? 'text' : 'page'
+  } catch {
+    return 'page'
+  }
+}
+
+function savePdfMode(mode: PdfMode) {
+  try {
+    window.localStorage.setItem(PDF_MODE_KEY, mode)
+  } catch {
+    // Remembering the choice is a convenience; private windows may refuse.
+  }
+}
+
+const COPY_OPTIONS: { format: CopyFormat; label: string; hint: string }[] = [
+  { format: 'formatted', label: 'Copy with formatting', hint: 'Confluence, Word, Google Docs, Excel' },
+  { format: 'plain', label: 'Copy as plain text', hint: 'Chats, email, plain text fields' },
+  { format: 'markdown', label: 'Copy as Markdown', hint: 'GitHub, Slack, Notion, Markdown editors' },
+]
+
+const COPIED_MESSAGE: Record<CopyFormat, string> = {
+  formatted: 'Copied with formatting. Headings, bold, lists and tables paste as they look here.',
+  plain: 'Copied as plain text.',
+  markdown: 'Copied as Markdown.',
+}
+
+/** Copies the whole document (in a chosen format) or an image. */
 function ViewerCopyButton({
   file,
   url,
@@ -337,61 +347,122 @@ function ViewerCopyButton({
   onMessage: (message: string) => void
 }) {
   const [state, setState] = useState<CopyState>('idle')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
   const kind = previewKind(file)
+  const doc = docKind(file)
 
-  useEffect(() => setState('idle'), [file.path])
+  useEffect(() => {
+    setState('idle')
+    setMenuOpen(false)
+  }, [file.path])
+
   useEffect(() => {
     if (state !== 'copied' && state !== 'failed') return
     const id = window.setTimeout(() => setState('idle'), 2000)
     return () => window.clearTimeout(id)
   }, [state])
 
-  if (!url || (kind !== 'text' && kind !== 'pdf' && kind !== 'image')) return null
-  const what = kind === 'image' ? 'image' : 'text'
+  useEffect(() => {
+    if (!menuOpen) return
+    // Capture phase, so Escape closes the menu without also closing the viewer.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setMenuOpen(false)
+      }
+    }
+    const onPointer = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('pointerdown', onPointer)
+    }
+  }, [menuOpen])
 
-  async function handleCopy() {
+  if (!url || (!doc && kind !== 'image')) return null
+  const what = kind === 'image' ? 'image' : 'all'
+
+  async function handleCopy(format: CopyFormat = 'formatted') {
+    setMenuOpen(false)
     if (!url || state === 'working') return
     setState('working')
-    const content = kind === 'image' ? null : loadFileContent(file, url, kind as 'text' | 'pdf')
+    const content = doc ? loadFileContent(file, url, doc) : null
     try {
-      await (content ? copyContent(content) : copyImage(url))
+      await (content ? copyBlocks(content, format) : copyImage(url))
       setState('copied')
-      const hasTable = content ? (await content).blocks.some((b) => b.type === 'table') : false
-      onMessage(
-        kind === 'image'
-          ? 'Image copied'
-          : hasTable
-            ? 'Copied. Tables paste as tables in Excel, Sheets, Word and Docs.'
-            : 'Text copied',
-      )
+      onMessage(content ? COPIED_MESSAGE[format] : 'Image copied')
     } catch (err) {
       setState('failed')
       const loaded = content ? await content.catch(() => null) : null
-      if (err instanceof EmptyTextError || (loaded !== null && loaded.blocks.length === 0)) {
+      if (err instanceof EmptyTextError || (loaded !== null && loaded.length === 0)) {
         onMessage(kind === 'pdf' ? 'This PDF has no text to copy. It may be scanned pages.' : 'This file is empty.')
       } else if (err instanceof Error && err.name === 'NotAllowedError') {
         onMessage('Your browser blocked clipboard access.')
       } else {
-        onMessage(err instanceof Error ? err.message : `Couldn't copy the ${what}.`)
+        onMessage(err instanceof Error ? err.message : "Couldn't copy.")
       }
     }
   }
 
+  const tone =
+    state === 'copied' ? 'text-accent hover:text-accent' : state === 'failed' ? 'text-red-400 hover:text-red-400' : ''
+  const label =
+    state === 'working' ? 'Copying…' : state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : `Copy ${what}`
+
   return (
-    <button
-      type="button"
-      onClick={handleCopy}
-      aria-label={`Copy ${what}`}
-      title={`Copy ${what}`}
-      className={`${viewerButton} ${state === 'copied' ? 'text-accent hover:text-accent' : state === 'failed' ? 'text-red-400 hover:text-red-400' : ''}`}
-    >
-      <Icon className={`h-3.5 w-3.5 ${state === 'working' ? 'animate-pulse' : ''}`}>
-        {state === 'copied' ? checkPath : copyPath}
-      </Icon>
-      <span className="hidden sm:inline">
-        {state === 'working' ? 'Copying…' : state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : `Copy ${what}`}
-      </span>
-    </button>
+    <div ref={menuRef} className="relative flex items-center">
+      <button
+        type="button"
+        onClick={() => handleCopy()}
+        aria-label={kind === 'image' ? 'Copy image' : 'Copy all with formatting'}
+        title={kind === 'image' ? 'Copy image' : 'Copy all with formatting'}
+        className={`${viewerButton} ${doc ? 'rounded-r-none pr-2' : ''} ${tone}`}
+      >
+        <Icon className={`h-3.5 w-3.5 ${state === 'working' ? 'animate-pulse' : ''}`}>
+          {state === 'copied' ? checkPath : copyPath}
+        </Icon>
+        <span className="hidden sm:inline">{label}</span>
+      </button>
+      {doc && (
+        <button
+          type="button"
+          onClick={() => setMenuOpen((v) => !v)}
+          aria-label="More copy options"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          className={`${viewerButton} rounded-l-none px-1.5`}
+        >
+          <Icon className="h-3 w-3">{chevronDown}</Icon>
+        </button>
+      )}
+      {menuOpen && (
+        <div
+          role="menu"
+          className="absolute right-0 top-full z-20 mt-1.5 w-72 overflow-hidden rounded-xl border border-white/10 bg-panel p-1 shadow-2xl"
+        >
+          {COPY_OPTIONS.map((option) => (
+            <button
+              key={option.format}
+              type="button"
+              role="menuitem"
+              onClick={() => handleCopy(option.format)}
+              className={`flex w-full flex-col items-start rounded-lg px-3 py-2 text-left transition-colors hover:bg-white/[0.06] ${focusRing}`}
+            >
+              <span className="text-sm font-medium text-text">{option.label}</span>
+              <span className="text-xs text-muted">{option.hint}</span>
+            </button>
+          ))}
+          <p className="mt-1 border-t border-border px-3 pb-1.5 pt-2 text-[11px] leading-snug text-muted">
+            Tip: select any part and press {navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'}+C to copy just
+            that, formatting included.
+          </p>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -417,7 +488,11 @@ function FileViewer({
   const [toast, setToast] = useState<string | null>(null)
   const download = useDownload(file, setToast)
   const isPdf = previewKind(file) === 'pdf'
-  const [pdfMode, setPdfMode] = useState<PdfMode>('page')
+  const [pdfMode, setPdfModeState] = useState<PdfMode>(readPdfMode)
+  const setPdfMode = (mode: PdfMode) => {
+    setPdfModeState(mode)
+    savePdfMode(mode)
+  }
 
   useEffect(() => {
     if (!toast) return
@@ -440,9 +515,15 @@ function FileViewer({
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose()
-      else if (many && e.key === 'ArrowRight') go(1)
-      else if (many && e.key === 'ArrowLeft') go(-1)
+      if (e.key === 'Escape') {
+        onClose()
+        return
+      }
+      // Leave arrow keys alone while someone is selecting text to copy.
+      const selecting = e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !window.getSelection()?.isCollapsed
+      if (!many || selecting) return
+      if (e.key === 'ArrowRight') go(1)
+      else if (e.key === 'ArrowLeft') go(-1)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -525,15 +606,28 @@ function FileViewer({
           if (e.target === e.currentTarget) onClose()
         }}
       >
-        <ViewerStage file={file} url={url} pdfMode={pdfMode} />
+        <ViewerStage file={file} url={url} pdfMode={pdfMode} onMessage={setToast} />
 
-        {toast && (
+        {toast ? (
           <p
             role="status"
-            className="pointer-events-none absolute bottom-5 left-1/2 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-lg border border-white/10 bg-panel px-4 py-2.5 text-center text-sm text-text shadow-2xl"
+            className="pointer-events-none absolute bottom-5 left-1/2 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-lg border border-white/10 bg-panel px-4 py-2.5 text-center text-sm text-text shadow-2xl"
           >
             {toast}
           </p>
+        ) : (
+          isPdf &&
+          pdfMode === 'page' &&
+          url && (
+            <button
+              type="button"
+              onClick={() => setPdfMode('text')}
+              className={`absolute bottom-5 left-1/2 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full border border-white/10 bg-panel/95 px-4 py-2 text-xs text-muted shadow-2xl transition-colors hover:text-text ${focusRing}`}
+            >
+              To copy with bold, lists and tables intact, switch to{' '}
+              <span className="font-semibold text-text">Text</span>
+            </button>
+          )
         )}
 
         {many && (

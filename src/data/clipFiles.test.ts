@@ -74,8 +74,14 @@ describe('previewKind', () => {
     expect(kind('huge.log', 'text/plain', MAX_TEXT_PREVIEW_BYTES + 1)).toBe('none')
   })
 
-  it('has no preview for office files and archives', () => {
-    expect(kind('a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe('none')
+  it('reads Word documents', () => {
+    expect(kind('a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe('docx')
+    expect(kind('a.docx', '')).toBe('docx')
+  })
+
+  it('has no preview for other office files and archives', () => {
+    expect(kind('a.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')).toBe('none')
+    expect(kind('a.doc', 'application/msword')).toBe('none')
     expect(kind('a.zip', 'application/zip')).toBe('none')
   })
 })

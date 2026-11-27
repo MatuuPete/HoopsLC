@@ -35,7 +35,9 @@ export function isImage(file: Pick<ClipFile, 'type'>): boolean {
   return file.type.startsWith('image/') && file.type !== 'image/svg+xml'
 }
 
-export type PreviewKind = 'image' | 'pdf' | 'video' | 'audio' | 'text' | 'none'
+export type PreviewKind = 'image' | 'pdf' | 'docx' | 'video' | 'audio' | 'text' | 'none'
+
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
 /** Text files larger than this are too slow to show in the viewer. */
 export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024
@@ -51,6 +53,7 @@ export function previewKind(file: Pick<ClipFile, 'name' | 'type' | 'size'>): Pre
   const ext = fileExtension(file.name)
   if (type.startsWith('image/')) return 'image'
   if (type === 'application/pdf' || ext === 'PDF') return 'pdf'
+  if (type === DOCX_TYPE || ext === 'DOCX') return 'docx'
   if (type.startsWith('video/')) return 'video'
   if (type.startsWith('audio/')) return 'audio'
   const texty =
