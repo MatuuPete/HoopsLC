@@ -471,3 +471,38 @@ alter table settings add column if not exists super_big3_player_ids uuid[] not n
 -- Locked Team Big 3s: [{ "team": "DEN", "playerIds": [uuid, uuid, uuid] }, ...]
 -- that the builder always fields (up to big3_count); empty lets it pick.
 alter table settings add column if not exists team_big3_locks jsonb not null default '[]';
+
+-- Clipboard documents: a clip can carry files as well as (or instead of)
+-- text. Files live in the private "clip-files" bucket under
+-- <user id>/<upload id>/<name>; clips.files lists them as
+-- [{ "path", "name", "size", "type" }]. Safe to re-run.
+alter table clips add column if not exists files jsonb not null default '[]';
+alter table clips drop constraint if exists clips_body_check;
+alter table clips add constraint clips_body_check check (length(body) <= 100000);
+alter table clips drop constraint if exists clips_has_content;
+alter table clips add constraint clips_has_content
+  check (length(body) > 0 or jsonb_array_length(files) > 0);
+
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('clip-files', 'clip-files', false, 52428800)
+on conflict (id) do update set public = false, file_size_limit = 52428800;
+
+-- Owner-only, by top-level folder; only admins may upload (as with clips).
+drop policy if exists "clip_files_read" on storage.objects;
+create policy "clip_files_read" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'clip-files' and (storage.foldername(name))[1] = auth.uid()::text);
+
+drop policy if exists "clip_files_insert" on storage.objects;
+create policy "clip_files_insert" on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'clip-files'
+    and (storage.foldername(name))[1] = auth.uid()::text
+    and exists (select 1 from profiles where profiles.user_id = auth.uid() and profiles.is_admin)
+  );
+
+drop policy if exists "clip_files_delete" on storage.objects;
+create policy "clip_files_delete" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'clip-files' and (storage.foldername(name))[1] = auth.uid()::text);
