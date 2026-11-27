@@ -35,6 +35,32 @@ export function isImage(file: Pick<ClipFile, 'type'>): boolean {
   return file.type.startsWith('image/') && file.type !== 'image/svg+xml'
 }
 
+export type PreviewKind = 'image' | 'pdf' | 'video' | 'audio' | 'text' | 'none'
+
+/** Text files larger than this are too slow to show in the viewer. */
+export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024
+
+const TEXT_EXTENSIONS = new Set([
+  'TXT', 'MD', 'CSV', 'TSV', 'JSON', 'LOG', 'XML', 'YML', 'YAML', 'INI', 'SQL',
+  'JS', 'TS', 'TSX', 'JSX', 'CSS', 'HTML', 'HTM', 'PY', 'SH', 'ENV',
+])
+
+/** How the in-app viewer can show a file, judged by type and then extension. */
+export function previewKind(file: Pick<ClipFile, 'name' | 'type' | 'size'>): PreviewKind {
+  const type = file.type.toLowerCase()
+  const ext = fileExtension(file.name)
+  if (type.startsWith('image/')) return 'image'
+  if (type === 'application/pdf' || ext === 'PDF') return 'pdf'
+  if (type.startsWith('video/')) return 'video'
+  if (type.startsWith('audio/')) return 'audio'
+  const texty =
+    type.startsWith('text/') ||
+    /^application\/(json|xml|javascript|x-javascript|sql|yaml|x-yaml|x-sh)$|\+(json|xml)$/.test(type) ||
+    TEXT_EXTENSIONS.has(ext)
+  if (texty && file.size <= MAX_TEXT_PREVIEW_BYTES) return 'text'
+  return 'none'
+}
+
 /**
  * A storage-safe object name. Storage keys reject some characters, so the
  * original name is kept in the clip row and only this goes in the path.
