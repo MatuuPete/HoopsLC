@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { downloadUrl, signClipFileUrls, type ClipFile } from '../data/clipsApi'
 import { fileExtension, formatBytes, isImage, previewKind } from '../data/clipFiles'
 import type { StagedFile } from '../data/useClips'
+import { EmptyTextError, copyContent, copyImage, loadFileContent, type Block, type FileContent } from '../lib/fileText'
 import { IconButton } from './ui'
 
 const focusRing =
@@ -59,6 +60,13 @@ const eyePath = (
 const externalPath = <path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" {...stroke} />
 const chevronLeft = <path d="M10 3.5 5.5 8l4.5 4.5" {...stroke} strokeWidth={1.6} />
 const chevronRight = <path d="M6 3.5 10.5 8 6 12.5" {...stroke} strokeWidth={1.6} />
+const checkPath = <path d="m3.5 8.5 3 3 6-7" {...stroke} strokeWidth={1.6} />
+const copyPath = (
+  <>
+    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" {...stroke} />
+    <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" {...stroke} />
+  </>
+)
 
 /* ------------------------------------------------------------------ */
 /* Composer: files staged before saving                                */
@@ -172,34 +180,98 @@ function Unavailable({ file, message }: { file: ClipFile; message: string }) {
   )
 }
 
-function TextPreview({ url, file }: { url: string; file: ClipFile }) {
-  const [state, setState] = useState<{ text: string } | 'loading' | 'error'>('loading')
+/** Tables longer than this show their first rows only; Copy still takes them all. */
+const MAX_RENDER_ROWS = 1000
+
+function TableBlock({ rows }: { rows: string[][] }) {
+  const shown = rows.length > MAX_RENDER_ROWS ? rows.slice(0, MAX_RENDER_ROWS) : rows
+  return (
+    <div className="overflow-x-auto rounded-lg border border-border">
+      <table className="min-w-full border-collapse text-sm">
+        <tbody>
+          {shown.map((row, r) => (
+            <tr key={r} className={r === 0 ? 'bg-white/[0.05] font-medium' : 'even:bg-white/[0.02]'}>
+              {row.map((cell, c) => (
+                <td
+                  key={c}
+                  className="whitespace-pre-wrap border-b border-r border-border px-3 py-1.5 align-top text-text last:border-r-0"
+                >
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {shown !== rows && (
+        <p className="border-t border-border px-3 py-2 text-xs text-muted">
+          Showing the first {MAX_RENDER_ROWS.toLocaleString()} of {rows.length.toLocaleString()} rows. Copy takes
+          them all.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function BlocksView({ content }: { content: FileContent }) {
+  if (content.mono) {
+    const text = content.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('\n\n')
+    return (
+      <pre className="h-full w-full max-w-5xl select-text overflow-auto whitespace-pre-wrap break-words rounded-xl border border-border bg-panel p-5 font-mono text-[13px] leading-relaxed text-text sm:p-6">
+        {text}
+      </pre>
+    )
+  }
+  return (
+    <div className="h-full w-full max-w-5xl select-text overflow-auto rounded-xl border border-border bg-panel p-5 sm:p-8">
+      <div className="flex flex-col gap-5">
+        {content.blocks.map((block: Block, i) =>
+          block.type === 'table' ? (
+            <TableBlock key={i} rows={block.rows} />
+          ) : (
+            <p key={i} className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-text">
+              {block.text}
+            </p>
+          ),
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** A text file, CSV as a table, or a PDF's text and tables — all selectable. */
+function TextPreview({ url, file, kind }: { url: string; file: ClipFile; kind: 'text' | 'pdf' }) {
+  const [state, setState] = useState<FileContent | 'loading' | 'error'>('loading')
 
   useEffect(() => {
     let cancelled = false
     setState('loading')
-    fetch(url)
-      .then((res) => {
-        if (!res.ok) throw new Error(String(res.status))
-        return res.text()
-      })
-      .then((text) => !cancelled && setState({ text }))
+    loadFileContent(file, url, kind)
+      .then((content) => !cancelled && setState(content))
       .catch(() => !cancelled && setState('error'))
     return () => {
       cancelled = true
     }
-  }, [url])
+    // Keyed on the path: a live refresh hands over a new but identical file object.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file.path, url, kind])
 
-  if (state === 'loading') return <p className="text-sm text-muted">Loading…</p>
+  if (state === 'loading') {
+    return <p className="animate-pulse text-sm text-muted">{kind === 'pdf' ? 'Reading text…' : 'Loading…'}</p>
+  }
   if (state === 'error') return <Unavailable file={file} message="This file couldn't be loaded." />
-  return (
-    <pre className="h-full w-full max-w-5xl overflow-auto rounded-xl border border-border bg-panel p-5 font-mono text-[13px] leading-relaxed text-text sm:p-6">
-      {state.text || <span className="text-muted">This file is empty.</span>}
-    </pre>
-  )
+  if (state.blocks.length === 0) {
+    return (
+      <Unavailable
+        file={file}
+        message={kind === 'pdf' ? 'This PDF has no text to select. It may be scanned pages.' : 'This file is empty.'}
+      />
+    )
+  }
+  return <BlocksView content={state} />
 }
 
-function ViewerStage({ file, url }: { file: ClipFile; url: string | undefined }) {
+function ViewerStage({ file, url, pdfMode }: { file: ClipFile; url: string | undefined; pdfMode: PdfMode }) {
   const [failed, setFailed] = useState(false)
   useEffect(() => setFailed(false), [file.path])
 
@@ -219,6 +291,7 @@ function ViewerStage({ file, url }: { file: ClipFile; url: string | undefined })
         />
       )
     case 'pdf':
+      if (pdfMode === 'text') return <TextPreview url={url} file={file} kind="pdf" />
       return (
         <iframe
           key={url}
@@ -246,8 +319,80 @@ function ViewerStage({ file, url }: { file: ClipFile; url: string | undefined })
         </div>
       )
     case 'text':
-      return <TextPreview url={url} file={file} />
+      return <TextPreview url={url} file={file} kind="text" />
   }
+}
+
+type PdfMode = 'page' | 'text'
+type CopyState = 'idle' | 'working' | 'copied' | 'failed'
+
+/** Copies a text file's text, a PDF's text, or an image. */
+function ViewerCopyButton({
+  file,
+  url,
+  onMessage,
+}: {
+  file: ClipFile
+  url: string | undefined
+  onMessage: (message: string) => void
+}) {
+  const [state, setState] = useState<CopyState>('idle')
+  const kind = previewKind(file)
+
+  useEffect(() => setState('idle'), [file.path])
+  useEffect(() => {
+    if (state !== 'copied' && state !== 'failed') return
+    const id = window.setTimeout(() => setState('idle'), 2000)
+    return () => window.clearTimeout(id)
+  }, [state])
+
+  if (!url || (kind !== 'text' && kind !== 'pdf' && kind !== 'image')) return null
+  const what = kind === 'image' ? 'image' : 'text'
+
+  async function handleCopy() {
+    if (!url || state === 'working') return
+    setState('working')
+    const content = kind === 'image' ? null : loadFileContent(file, url, kind as 'text' | 'pdf')
+    try {
+      await (content ? copyContent(content) : copyImage(url))
+      setState('copied')
+      const hasTable = content ? (await content).blocks.some((b) => b.type === 'table') : false
+      onMessage(
+        kind === 'image'
+          ? 'Image copied'
+          : hasTable
+            ? 'Copied. Tables paste as tables in Excel, Sheets, Word and Docs.'
+            : 'Text copied',
+      )
+    } catch (err) {
+      setState('failed')
+      const loaded = content ? await content.catch(() => null) : null
+      if (err instanceof EmptyTextError || (loaded !== null && loaded.blocks.length === 0)) {
+        onMessage(kind === 'pdf' ? 'This PDF has no text to copy. It may be scanned pages.' : 'This file is empty.')
+      } else if (err instanceof Error && err.name === 'NotAllowedError') {
+        onMessage('Your browser blocked clipboard access.')
+      } else {
+        onMessage(err instanceof Error ? err.message : `Couldn't copy the ${what}.`)
+      }
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      aria-label={`Copy ${what}`}
+      title={`Copy ${what}`}
+      className={`${viewerButton} ${state === 'copied' ? 'text-accent hover:text-accent' : state === 'failed' ? 'text-red-400 hover:text-red-400' : ''}`}
+    >
+      <Icon className={`h-3.5 w-3.5 ${state === 'working' ? 'animate-pulse' : ''}`}>
+        {state === 'copied' ? checkPath : copyPath}
+      </Icon>
+      <span className="hidden sm:inline">
+        {state === 'working' ? 'Copying…' : state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : `Copy ${what}`}
+      </span>
+    </button>
+  )
 }
 
 const viewerButton = `inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-muted transition-colors hover:bg-white/[0.08] hover:text-text ${focusRing}`
@@ -258,20 +403,27 @@ function FileViewer({
   index,
   onIndex,
   onClose,
-  onError,
 }: {
   files: ClipFile[]
   urls: Record<string, string>
   index: number
   onIndex: (index: number) => void
   onClose: () => void
-  onError: (message: string) => void
 }) {
   const file = files[index]
   const url = urls[file.path]
   const many = files.length > 1
   const closeRef = useRef<HTMLButtonElement>(null)
-  const download = useDownload(file, onError)
+  const [toast, setToast] = useState<string | null>(null)
+  const download = useDownload(file, setToast)
+  const isPdf = previewKind(file) === 'pdf'
+  const [pdfMode, setPdfMode] = useState<PdfMode>('page')
+
+  useEffect(() => {
+    if (!toast) return
+    const id = window.setTimeout(() => setToast(null), 3500)
+    return () => window.clearTimeout(id)
+  }, [toast])
 
   const go = (delta: number) => onIndex((index + delta + files.length) % files.length)
 
@@ -320,6 +472,30 @@ function FileViewer({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          {isPdf && (
+            <div
+              role="radiogroup"
+              aria-label="PDF view"
+              className="mr-1 flex rounded-lg border border-white/10 bg-white/[0.03] p-0.5"
+            >
+              {(['page', 'text'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={pdfMode === mode}
+                  onClick={() => setPdfMode(mode)}
+                  title={mode === 'page' ? 'Show the pages' : 'Show selectable text and tables'}
+                  className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors ${focusRing} ${
+                    pdfMode === mode ? 'bg-white/[0.1] text-text' : 'text-muted hover:text-text'
+                  }`}
+                >
+                  {mode === 'page' ? 'Page' : 'Text'}
+                </button>
+              ))}
+            </div>
+          )}
+          <ViewerCopyButton file={file} url={url} onMessage={setToast} />
           {url && previewKind(file) !== 'none' && (
             <a href={url} target="_blank" rel="noreferrer" className={viewerButton} title="Open in new tab">
               <Icon>{externalPath}</Icon>
@@ -349,7 +525,16 @@ function FileViewer({
           if (e.target === e.currentTarget) onClose()
         }}
       >
-        <ViewerStage file={file} url={url} />
+        <ViewerStage file={file} url={url} pdfMode={pdfMode} />
+
+        {toast && (
+          <p
+            role="status"
+            className="pointer-events-none absolute bottom-5 left-1/2 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-lg border border-white/10 bg-panel px-4 py-2.5 text-center text-sm text-text shadow-2xl"
+          >
+            {toast}
+          </p>
+        )}
 
         {many && (
           <>
@@ -511,7 +696,6 @@ export function ClipAttachments({
           index={viewing}
           onIndex={setViewing}
           onClose={() => setViewing(null)}
-          onError={onError}
         />
       )}
     </div>
