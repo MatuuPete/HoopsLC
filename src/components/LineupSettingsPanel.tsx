@@ -1,5 +1,12 @@
 import { useState, type ReactNode } from 'react'
-import { MAX_BENCH_SIZE, type ObjectiveMode, type Player } from '../optimizer/types'
+import {
+  BENCH_TIERS,
+  BENCH_TIER_INFO,
+  MAX_BENCH_SIZE,
+  type BenchTier,
+  type ObjectiveMode,
+  type Player,
+} from '../optimizer/types'
 import { BIG3_SIZE, MAX_BIG3_COUNT, SUPER_BIG3_SIZE, starTeam, type Big3, type Big3Mode } from '../optimizer/big3'
 import type { PlayerRoleLists } from '../optimizer/playerRoles'
 import { Eyebrow, Switch, TierBadge } from './LineupParts'
@@ -18,6 +25,9 @@ export interface LineupSettingsPanelProps {
   onBenchEnabledChange: (enabled: boolean) => void
   benchSize: number
   onBenchSizeChange: (size: number) => void
+  /** How much the bench counts against the starting five. */
+  benchTier: BenchTier
+  onBenchTierChange: (tier: BenchTier) => void
   legendEventEnabled: boolean
   onLegendEventChange: (enabled: boolean) => void
   /** How many Team Big 3s a lineup may count: 0 (off), 1 or 2. */
@@ -61,6 +71,8 @@ export function LineupSettingsPanel({
   onBenchEnabledChange,
   benchSize,
   onBenchSizeChange,
+  benchTier,
+  onBenchTierChange,
   legendEventEnabled,
   onLegendEventChange,
   big3Mode,
@@ -134,34 +146,14 @@ export function LineupSettingsPanel({
           )}
         </div>
 
-        <div className="flex flex-col gap-3 rounded-lg border border-border bg-bg/60 p-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span id="bench-label" className="text-sm font-medium text-text">
-                Bench
-              </span>
-              <span className="text-xs text-muted">
-                {benchEnabled
-                  ? `5 starters + ${benchSize} bench, one shared cap`
-                  : 'Off: starting five only'}
-              </span>
-            </div>
-            <Switch checked={benchEnabled} onChange={onBenchEnabledChange} aria-labelledby="bench-label" />
-          </div>
-          {benchEnabled && (
-            <div
-              role="radiogroup"
-              aria-label="Bench size"
-              className="grid grid-cols-6 gap-1 rounded-md border border-border bg-bg p-1"
-            >
-              {Array.from({ length: MAX_BENCH_SIZE }, (_, i) => i + 1).map((size) => (
-                <SegmentButton key={size} active={benchSize === size} onClick={() => onBenchSizeChange(size)}>
-                  <span className="font-mono tabular-nums">{size}</span>
-                </SegmentButton>
-              ))}
-            </div>
-          )}
-        </div>
+        <BenchCard
+          enabled={benchEnabled}
+          onEnabledChange={onBenchEnabledChange}
+          size={benchSize}
+          onSizeChange={onBenchSizeChange}
+          tier={benchTier}
+          onTierChange={onBenchTierChange}
+        />
 
         <LegendEventCard enabled={legendEventEnabled} onChange={onLegendEventChange} />
 
@@ -229,6 +221,128 @@ export function LineupSettingsPanel({
         </button>
       </div>
     </section>
+  )
+}
+
+/**
+ * The bench toggle. With the bench on: its size, then its strength, three
+ * tiers of how much the bench counts against the starting five.
+ */
+function BenchCard({
+  enabled,
+  onEnabledChange,
+  size,
+  onSizeChange,
+  tier,
+  onTierChange,
+}: {
+  enabled: boolean
+  onEnabledChange: (enabled: boolean) => void
+  size: number
+  onSizeChange: (size: number) => void
+  tier: BenchTier
+  onTierChange: (tier: BenchTier) => void
+}) {
+  const deep = enabled && tier !== 'starters'
+  return (
+    <div
+      className={`flex flex-col gap-3 rounded-lg border p-3 transition-colors ${
+        deep ? 'border-accent/35 bg-accent/[0.04]' : 'border-border bg-bg/60'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span id="bench-label" className="text-sm font-medium text-text">
+            Bench
+          </span>
+          <span className="text-xs text-muted">
+            {enabled
+              ? `5 starters + ${size} bench, one shared cap · ${BENCH_TIER_INFO[tier].label}`
+              : 'Off: starting five only'}
+          </span>
+        </div>
+        <Switch checked={enabled} onChange={onEnabledChange} aria-labelledby="bench-label" />
+      </div>
+      {enabled && (
+        <>
+          <div
+            role="radiogroup"
+            aria-label="Bench size"
+            className="grid grid-cols-6 gap-1 rounded-md border border-border bg-bg p-1"
+          >
+            {Array.from({ length: MAX_BENCH_SIZE }, (_, i) => i + 1).map((option) => (
+              <SegmentButton key={option} active={size === option} onClick={() => onSizeChange(option)}>
+                <span className="font-mono tabular-nums">{option}</span>
+              </SegmentButton>
+            ))}
+          </div>
+
+          <div className="flex flex-col gap-2 pt-1">
+            <div className="flex items-baseline justify-between gap-3">
+              <span id="bench-tier-label" className="text-xs font-medium text-text/90">
+                Bench strength
+              </span>
+              <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
+                Tier {BENCH_TIER_INFO[tier].level} of 3
+              </span>
+            </div>
+            <div role="radiogroup" aria-labelledby="bench-tier-label" className="grid grid-cols-3 gap-1.5">
+              {BENCH_TIERS.map((option) => (
+                <BenchTierOption key={option} tier={option} active={tier === option} onClick={() => onTierChange(option)} />
+              ))}
+            </div>
+            <p className="text-xs leading-relaxed text-muted">
+              {BENCH_TIER_INFO[tier].summary}
+              {tier === 'deep' && ' Best for games played without props equipment, where the bench plays real minutes.'}
+            </p>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** One bench strength tier: a three-bar meter, its name and how much the bench counts. */
+function BenchTierOption({ tier, active, onClick }: { tier: BenchTier; active: boolean; onClick: () => void }) {
+  const info = BENCH_TIER_INFO[tier]
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={active}
+      aria-description={info.summary}
+      onClick={onClick}
+      className={`flex min-w-0 flex-col gap-2 rounded-md border px-2.5 py-2 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+        active
+          ? 'border-accent/50 bg-accent/[0.07]'
+          : 'border-border bg-bg hover:border-white/20'
+      }`}
+    >
+      <TierMeter level={info.level} active={active} />
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className={`truncate text-[13px] font-medium ${active ? 'text-text' : 'text-text/80'}`}>
+          {info.label}
+        </span>
+        <span className="truncate text-[11px] text-muted">{info.minutes}</span>
+      </span>
+    </button>
+  )
+}
+
+/** Three rising bars, the first `level` of them lit. */
+function TierMeter({ level, active }: { level: number; active: boolean }) {
+  return (
+    <span aria-hidden className="flex h-3.5 items-end gap-[3px]">
+      {[1, 2, 3].map((bar) => (
+        <span
+          key={bar}
+          className={`w-[5px] rounded-[1px] transition-colors ${
+            bar <= level ? (active ? 'bg-accent' : 'bg-text/50') : 'bg-white/[0.1]'
+          }`}
+          style={{ height: `${bar * 33}%` }}
+        />
+      ))}
+    </span>
   )
 }
 

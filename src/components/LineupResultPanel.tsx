@@ -1,7 +1,14 @@
 import { useState, type ReactNode } from 'react'
 import { awardFor, effectiveDefense, effectiveOffense } from '../optimizer/awards'
 import { big3BonusMap, sameBig3, superBig3Bonus, type Big3, type Big3Bonus, type Big3Tag } from '../optimizer/big3'
-import { POSITIONS, type LineupResult, type LineupSlot, type Player } from '../optimizer/types'
+import {
+  BENCH_TIER_INFO,
+  POSITIONS,
+  type BenchTier,
+  type LineupResult,
+  type LineupSlot,
+  type Player,
+} from '../optimizer/types'
 import {
   BenchRow,
   CapStack,
@@ -66,6 +73,68 @@ interface LineupResultPanelProps {
   lockedBig3?: Big3[]
   /** Locks one of the builder's Team Big 3s, shown as a button on its line. */
   onLockBig3?: (big3: Big3) => Promise<void>
+  /** The bench strength tier the result was calculated with. */
+  benchTier?: BenchTier
+}
+
+/** How a bench's average power compares with the starting five's. */
+function benchGrade(percent: number): { label: string; tone: string } {
+  if (percent >= 85) return { label: 'Deep', tone: 'text-accent' }
+  if (percent >= 65) return { label: 'Solid', tone: 'text-text' }
+  return { label: 'Thin', tone: 'text-muted' }
+}
+
+/**
+ * The bench's quality at a glance: its average power as a share of the
+ * starting five's, graded Deep, Solid or Thin, with the tier it was built for.
+ */
+function BenchRating({
+  starterPower,
+  benchPower,
+  benchCount,
+  tier,
+}: {
+  starterPower: number
+  benchPower: number
+  benchCount: number
+  tier?: BenchTier
+}) {
+  const starterAvg = starterPower / POSITIONS.length
+  const benchAvg = benchPower / benchCount
+  const percent = starterAvg > 0 ? Math.round((benchAvg / starterAvg) * 100) : 0
+  const grade = benchGrade(percent)
+  return (
+    <div className="mt-1 mb-2 flex flex-col gap-2 rounded-md border border-white/[0.06] bg-bg/50 px-3 py-2.5">
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex items-baseline gap-2">
+          <span className="text-xs text-muted">Bench rating</span>
+          <span className={`text-sm font-semibold ${grade.tone}`}>{grade.label}</span>
+        </span>
+        {tier && (
+          <span className="rounded-sm border border-border px-1.5 py-px font-mono text-[10px] uppercase tracking-[0.12em] text-muted">
+            T{BENCH_TIER_INFO[tier].level} · {BENCH_TIER_INFO[tier].label}
+          </span>
+        )}
+      </div>
+      <div
+        role="meter"
+        aria-label="Bench strength compared with the starting five"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.min(percent, 100)}
+        aria-valuetext={`${percent}% of starter strength`}
+        className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]"
+      >
+        <div
+          className={`h-full rounded-full ${percent >= 85 ? 'bg-accent' : percent >= 65 ? 'bg-text/70' : 'bg-muted/70'}`}
+          style={{ width: `${Math.min(percent, 100)}%` }}
+        />
+      </div>
+      <span className="font-mono text-[11px] tabular-nums text-muted">
+        {percent}% of starter strength · avg {Math.round(benchAvg)} vs {Math.round(starterAvg)}
+      </span>
+    </div>
+  )
 }
 
 function SaveLineupButton({ onSave }: { onSave: () => Promise<void> }) {
@@ -250,6 +319,7 @@ function LineupCard({
   onLockBig3,
   cap,
   action,
+  benchTier,
 }: {
   title: string
   slots: LineupSlot[]
@@ -262,6 +332,7 @@ function LineupCard({
   onLockBig3?: (big3: Big3) => Promise<void>
   cap: number
   action?: ReactNode
+  benchTier?: BenchTier
 }) {
   const fielded = [...slots.map((s) => s.player), ...bench]
   const tags = big3BonusMap(big3s, fielded)
@@ -324,11 +395,15 @@ function LineupCard({
             count={benchViews.length}
             detail={
               <>
-                OFF {benchViews.reduce((sum, b) => sum + b.offense, 0)}{' '}
-                <span className="text-border">/</span> DEF{' '}
-                {benchViews.reduce((sum, b) => sum + b.defense, 0)}
+                OFF {benchOffense} <span className="text-border">/</span> DEF {benchDefense}
               </>
             }
+          />
+          <BenchRating
+            starterPower={starterOffense + starterDefense}
+            benchPower={benchOffense + benchDefense}
+            benchCount={benchViews.length}
+            tier={benchTier}
           />
           <ul className="divide-y divide-white/[0.05]">
             {benchViews.map((player) => (
@@ -407,6 +482,7 @@ export function LineupResultPanel({
   onLockSuperBig3,
   lockedBig3 = [],
   onLockBig3,
+  benchTier,
 }: LineupResultPanelProps) {
   if (!result) return null
 
@@ -540,6 +616,7 @@ export function LineupResultPanel({
       onLockBig3={onLockBig3}
       cap={result.totalBaseSalary + result.remainingCap}
       action={onSave && <SaveLineupButton onSave={onSave} />}
+      benchTier={benchTier}
     />
   )
 }

@@ -6,6 +6,7 @@ import {
   setSuperBig3PlayerIds,
   setTeamBig3Locks,
   setBenchSize,
+  setBenchTier,
   setLegendEventEnabled,
   setObjectiveMode,
   setOffenseWeight,
@@ -13,7 +14,7 @@ import {
   setSalaryCap,
   setSavedLineupCount,
 } from './settingsApi'
-import { MAX_BENCH_SIZE, type ObjectiveMode } from '../optimizer/types'
+import { MAX_BENCH_SIZE, type BenchTier, type ObjectiveMode } from '../optimizer/types'
 import type { PlayerRoleLists } from '../optimizer/playerRoles'
 import { useAuth } from '../auth/AuthContext'
 import type { Big3, Big3Mode } from '../optimizer/big3'
@@ -28,6 +29,7 @@ export function useSettings() {
   const [savedLineupCount, setSavedLineupCountState] = useState(0)
   const [benchEnabled, setBenchEnabledState] = useState(false)
   const [benchSize, setBenchSizeState] = useState(MAX_BENCH_SIZE)
+  const [benchTier, setBenchTierState] = useState<BenchTier>('starters')
   const [preferredBenchPlayerIds, setPreferredBenchPlayerIdsState] = useState<string[]>([])
   const [legendEventEnabled, setLegendEventEnabledState] = useState(false)
   const [big3Mode, setBig3ModeState] = useState<Big3Mode>('off')
@@ -52,6 +54,7 @@ export function useSettings() {
       setSavedLineupCountState(settings.savedLineupCount)
       setBenchEnabledState(settings.benchEnabled)
       setBenchSizeState(settings.benchSize)
+      setBenchTierState(settings.benchTier)
       setPreferredBenchPlayerIdsState(settings.preferredBenchPlayerIds)
       setLegendEventEnabledState(settings.legendEventEnabled)
       setBig3ModeState(settings.big3Mode)
@@ -111,6 +114,11 @@ export function useSettings() {
     if (await save(() => setBenchSize(session.user.id, value))) setBenchSizeState(value)
   }
 
+  async function updateBenchTier(value: BenchTier) {
+    if (!session) return
+    if (await save(() => setBenchTier(session.user.id, value))) setBenchTierState(value)
+  }
+
   async function updateLegendEventEnabled(value: boolean) {
     if (!session) return
     if (await save(() => setLegendEventEnabled(session.user.id, value))) setLegendEventEnabledState(value)
@@ -158,6 +166,7 @@ export function useSettings() {
     savedLineupCount,
     benchEnabled,
     benchSize,
+    benchTier,
     preferredBenchPlayerIds,
     legendEventEnabled,
     big3Mode,
@@ -172,6 +181,7 @@ export function useSettings() {
     updateSavedLineupCount,
     updateBenchEnabled,
     updateBenchSize,
+    updateBenchTier,
     updateLegendEventEnabled,
     updateBig3,
     updateSuperBig3PlayerIds,

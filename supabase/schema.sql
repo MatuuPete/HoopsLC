@@ -506,3 +506,11 @@ drop policy if exists "clip_files_delete" on storage.objects;
 create policy "clip_files_delete" on storage.objects
   for delete to authenticated
   using (bucket_id = 'clip-files' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- Bench strength: how much the bench counts when ranking lineups.
+-- 'starters' (bench only breaks ties), 'rotation' (bench counts half),
+-- 'deep' (bench counts as much as a starter).
+alter table settings add column if not exists bench_tier text not null default 'starters';
+alter table settings drop constraint if exists settings_bench_tier_check;
+alter table settings add constraint settings_bench_tier_check
+  check (bench_tier in ('starters', 'rotation', 'deep'));

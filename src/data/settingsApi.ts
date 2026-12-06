@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabaseClient'
-import { MAX_BENCH_SIZE, type ObjectiveMode } from '../optimizer/types'
+import { BENCH_TIERS, MAX_BENCH_SIZE, type BenchTier, type ObjectiveMode } from '../optimizer/types'
 import type { Big3, Big3Mode } from '../optimizer/big3'
 import type { PlayerRoleLists } from '../optimizer/playerRoles'
 
@@ -14,6 +14,7 @@ interface Settings {
   savedLineupCount: number
   benchEnabled: boolean
   benchSize: number
+  benchTier: BenchTier
   preferredBenchPlayerIds: string[]
   legendEventEnabled: boolean
   big3Mode: Big3Mode
@@ -29,7 +30,7 @@ export async function getSettings(): Promise<Settings> {
   const { data, error } = await supabase
     .from('settings')
     .select(
-      'salary_cap, required_player_ids, unavailable_player_ids, objective_mode, offense_weight, saved_lineup_count, bench_enabled, bench_size, preferred_bench_player_ids, legend_event_enabled, big3_count, big3_mode, super_big3_player_ids, team_big3_locks',
+      'salary_cap, required_player_ids, unavailable_player_ids, objective_mode, offense_weight, saved_lineup_count, bench_enabled, bench_size, bench_tier, preferred_bench_player_ids, legend_event_enabled, big3_count, big3_mode, super_big3_player_ids, team_big3_locks',
     )
     .maybeSingle()
   if (error) throw error
@@ -42,6 +43,7 @@ export async function getSettings(): Promise<Settings> {
     savedLineupCount: data?.saved_lineup_count ?? 0,
     benchEnabled: data?.bench_enabled ?? false,
     benchSize: data?.bench_size ?? MAX_BENCH_SIZE,
+    benchTier: BENCH_TIERS.includes(data?.bench_tier as BenchTier) ? (data?.bench_tier as BenchTier) : 'starters',
     preferredBenchPlayerIds: data?.preferred_bench_player_ids ?? [],
     legendEventEnabled: data?.legend_event_enabled ?? false,
     big3Mode: (data?.big3_mode as Big3Mode) ?? 'off',
@@ -80,6 +82,11 @@ export async function setBenchEnabled(userId: string, benchEnabled: boolean): Pr
 
 export async function setBenchSize(userId: string, benchSize: number): Promise<void> {
   const { error } = await supabase.from('settings').upsert({ user_id: userId, bench_size: benchSize })
+  if (error) throw error
+}
+
+export async function setBenchTier(userId: string, benchTier: BenchTier): Promise<void> {
+  const { error } = await supabase.from('settings').upsert({ user_id: userId, bench_tier: benchTier })
   if (error) throw error
 }
 

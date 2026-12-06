@@ -54,6 +54,8 @@ export function LineupBuilderPage() {
     updateBenchEnabled,
     benchSize,
     updateBenchSize,
+    benchTier,
+    updateBenchTier,
     preferredBenchPlayerIds,
     legendEventEnabled,
     updateLegendEventEnabled,
@@ -76,6 +78,7 @@ export function LineupBuilderPage() {
   // The cap the current result was calculated against, and a counter that
   // remounts the result card (resetting its "Saved" state) on each calculate.
   const [resultCap, setResultCap] = useState(salaryCap)
+  const [resultBenchTier, setResultBenchTier] = useState(benchTier)
   const [resultId, setResultId] = useState(0)
 
   // Players already committed to a saved lineup are locked out of new ones.
@@ -120,6 +123,7 @@ export function LineupBuilderPage() {
 
   function handleCalculate() {
     setResultCap(capInput)
+    setResultBenchTier(benchTier)
     setResultId((id) => id + 1)
     setResult(
       findBestLineup(players, capInput, {
@@ -128,6 +132,7 @@ export function LineupBuilderPage() {
         objectiveMode,
         offenseWeight,
         benchSize: activeBenchSize,
+        benchTier,
         preferredBenchPlayerIds,
         extraLegendX: legendEventEnabled,
         big3: big3Mode === 'team' ? { maxCount: teamBig3Count, stars, locked: lockedTeamBig3 } : undefined,
@@ -207,6 +212,8 @@ export function LineupBuilderPage() {
             onBenchEnabledChange={updateBenchEnabled}
             benchSize={benchSize}
             onBenchSizeChange={updateBenchSize}
+            benchTier={benchTier}
+            onBenchTierChange={updateBenchTier}
             legendEventEnabled={legendEventEnabled}
             onLegendEventChange={updateLegendEventEnabled}
             big3Mode={big3Mode}
@@ -239,6 +246,7 @@ export function LineupBuilderPage() {
               onLockSuperBig3={updateSuperBig3PlayerIds}
               lockedBig3={lockedTeamBig3}
               onLockBig3={handleLockBig3}
+              benchTier={resultBenchTier}
             />
           ) : (
             <LineupResultPlaceholder benchSize={activeBenchSize} />

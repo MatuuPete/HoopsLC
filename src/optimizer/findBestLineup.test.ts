@@ -992,6 +992,142 @@ describe('findBestLineup with a bench, against brute force', () => {
   })
 })
 
+describe('findBestLineup with a bench tier', () => {
+  const positions: Player['positions'][number][] = ['PG', 'SG', 'SF', 'PF', 'C']
+  const power = (p: Player) => p.offense + p.defense
+
+  it('trades starting-five power for team power, more so at each tier', () => {
+    let seed = 5
+    const rand = (n: number) => {
+      seed = (seed * 16807) % 2147483647
+      return seed % n
+    }
+    const fivePower = (r: { slots: { player: Player }[] }) => r.slots.reduce((s, x) => s + power(x.player), 0)
+    const teamPower = (r: { slots: { player: Player }[]; bench: Player[] }) =>
+      fivePower(r) + r.bench.reduce((s, p) => s + power(p), 0)
+    let differed = 0
+    for (let trial = 0; trial < 60; trial++) {
+      const players: Player[] = Array.from({ length: 10 + rand(3) }, (_, i) =>
+        makePlayer({
+          id: `p${i}`,
+          positions: [...new Set([positions[rand(5)], positions[rand(5)]])],
+          isXPlayer: i < 2,
+          baseSalary: 50 + rand(250),
+          offense: 10 + rand(90),
+          defense: 10 + rand(90),
+        }),
+      )
+      const preferences = { ...DEFAULT_PREFERENCES, benchSize: 2 + rand(3) }
+      const cap = 900 + rand(1200)
+      const results = (['starters', 'rotation', 'deep'] as const).map((benchTier) =>
+        findBestLineup(players, cap, { ...preferences, benchTier }),
+      )
+      if (!results.every((r) => r.success)) continue
+      const [starters, rotation, deep] = results as Extract<(typeof results)[number], { success: true }>[]
+      expect(fivePower(starters)).toBeGreaterThanOrEqual(fivePower(rotation))
+      expect(fivePower(rotation)).toBeGreaterThanOrEqual(fivePower(deep))
+      expect(teamPower(deep)).toBeGreaterThanOrEqual(teamPower(rotation))
+      expect(teamPower(rotation)).toBeGreaterThanOrEqual(teamPower(starters))
+      if (teamPower(deep) > teamPower(starters)) differed++
+    }
+    // The tiers must actually pick different lineups for this to test anything.
+    expect(differed).toBeGreaterThan(3)
+  })
+
+  it('Deep bench puts the stronger of two same-position players in the five', () => {
+    const players: Player[] = [
+      makePlayer({ id: 'pg', positions: ['PG'] }),
+      makePlayer({ id: 'sg-x', positions: ['SG'], isXPlayer: true }),
+      makePlayer({ id: 'sf', positions: ['SF'] }),
+      makePlayer({ id: 'pf', positions: ['PF'] }),
+      makePlayer({ id: 'c-weak', positions: ['C'], currentSalary: 100 }),
+      makePlayer({ id: 'c-strong', positions: ['C'], currentSalary: 300 }),
+    ]
+    const result = findBestLineup(players, 10000, { ...DEFAULT_PREFERENCES, benchSize: 1, benchTier: 'deep' })
+    if (!result.success) throw new Error('expected a lineup')
+    expect(result.slots.find((s) => s.position === 'C')?.player.id).toBe('c-strong')
+    expect(result.bench.map((p) => p.id)).toEqual(['c-weak'])
+  })
+
+  /** Best score by trying every lineup: starters weighted `starterWeight`, bench 1. */
+  function bruteForce(players: Player[], cap: number, benchSize: number, starterWeight: number): number | null {
+    let best: number | null = null
+    function pickStarters(slot: number, used: Set<string>, cost: number, value: number, xCount: number) {
+      if (slot === positions.length) {
+        if (xCount !== 1) return
+        const rest = players.filter((p) => !used.has(p.id) && !p.isXPlayer)
+        pickBench(rest, 0, benchSize, cost, value * starterWeight, [])
+        return
+      }
+      for (const p of players) {
+        if (used.has(p.id) || !p.positions.includes(positions[slot])) continue
+        used.add(p.id)
+        pickStarters(slot + 1, used, cost + p.baseSalary, value + power(p), xCount + (p.isXPlayer ? 1 : 0))
+        used.delete(p.id)
+      }
+    }
+    function pickBench(rest: Player[], from: number, left: number, cost: number, score: number, chosen: Player[]) {
+      if (left === 0) {
+        if (cost > cap || !benchCoversPositions(chosen)) return
+        if (best === null || score > best) best = score
+        return
+      }
+      for (let i = from; i < rest.length; i++) {
+        const p = rest[i]
+        pickBench(rest, i + 1, left - 1, cost + p.baseSalary, score + power(p), [...chosen, p])
+      }
+    }
+    pickStarters(0, new Set(), 0, 0, 0)
+    return best
+  }
+
+  for (const [tier, starterWeight] of [
+    ['rotation', 2],
+    ['deep', 1],
+  ] as const) {
+    it(`${tier} matches brute force on random small pools`, () => {
+      let seed = tier === 'deep' ? 99 : 123
+      const rand = (n: number) => {
+        seed = (seed * 16807) % 2147483647
+        return seed % n
+      }
+      let filled = 0
+      for (let trial = 0; trial < 120; trial++) {
+        const players: Player[] = Array.from({ length: 8 + rand(3) }, (_, i) =>
+          makePlayer({
+            id: `p${i}`,
+            positions: [...new Set([positions[rand(5)], positions[rand(5)]])],
+            isXPlayer: i < 2,
+            baseSalary: 50 + rand(200),
+            offense: 10 + rand(90),
+            defense: 10 + rand(90),
+          }),
+        )
+        const benchSize = 1 + rand(3)
+        const cap = 500 + rand(1200)
+
+        const expected = bruteForce(players, cap, benchSize, starterWeight)
+        const result = findBestLineup(players, cap, { ...DEFAULT_PREFERENCES, benchSize, benchTier: tier })
+        if (expected === null) {
+          expect(result.success, `trial ${trial}`).toBe(false)
+          continue
+        }
+        filled++
+        expect(result.success, `trial ${trial}`).toBe(true)
+        if (!result.success) continue
+        const score =
+          starterWeight * result.slots.reduce((s, slot) => s + power(slot.player), 0) +
+          result.bench.reduce((s, p) => s + power(p), 0)
+        expect(score, `trial ${trial} score`).toBe(expected)
+        expect(result.bench).toHaveLength(benchSize)
+        expect(benchCoversPositions(result.bench), `trial ${trial} coverage`).toBe(true)
+        expect(result.totalBaseSalary).toBeLessThanOrEqual(cap)
+      }
+      expect(filled).toBeGreaterThan(20)
+    })
+  }
+})
+
 describe('findBestLineup with Team Big 3', () => {
   // Three Denver stars and a non-star at each position they'd compete with.
   function denverPool(): Player[] {

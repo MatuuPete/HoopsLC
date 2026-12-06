@@ -96,10 +96,23 @@ const STEPS: Step[] = [
             <Ui>Stats</Ui> does the same but lets you weight offense against defense with the slider.
           </li>
           <li>
-            <Ui>Bench</Ui>: turn it on to add 1 to 6 bench players after the starting five. Your best
-            five still comes first, with enough cap held back for the full bench, which then gets the
-            strongest players left. Each bench player backs up a different position, so a five-player
-            bench covers PG, SG, SF, PF and C, and a sixth spot takes anyone. X Players only start.
+            <Ui>Bench</Ui>: turn it on to add 1 to 6 bench players after the starting five, with enough
+            cap held back for the full bench. Each bench player backs up a different position, so a
+            five-player bench covers PG, SG, SF, PF and C, and a sixth spot takes anyone. X Players
+            only start.
+            <ul>
+              <li>
+                <Ui>Bench strength</Ui> sets how much the bench counts, in three tiers.{' '}
+                <Ui>Starters first</Ui> (tier 1) keeps your best five and gives the bench the strongest
+                players left. <Ui>Rotation</Ui> (tier 2) counts each bench player half as much as a
+                starter. <Ui>Deep bench</Ui> (tier 3) counts them the same, for the strongest whole team:
+                pick it for games played without props equipment, where the bench plays real minutes.
+              </li>
+              <li>
+                The result grades the bench <Ui>Deep</Ui>, <Ui>Solid</Ui> or <Ui>Thin</Ui> by its
+                average power next to the starting five's.
+              </li>
+            </ul>
           </li>
           <li>
             <Ui>Legend X event</Ui>: turn it on while an event lets you field an extra Legend X. The

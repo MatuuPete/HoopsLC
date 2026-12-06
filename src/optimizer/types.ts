@@ -76,6 +76,39 @@ export interface SavedLineupSlot {
 export const MAX_BENCH_SIZE = 6
 
 /**
+ * How much the bench counts when the builder ranks lineups. Some games give
+ * the bench real minutes (for example ones played without props equipment),
+ * so a deeper bench is worth giving up some starting-five power for.
+ */
+export type BenchTier = 'starters' | 'rotation' | 'deep'
+
+export const BENCH_TIERS: BenchTier[] = ['starters', 'rotation', 'deep']
+
+export const BENCH_TIER_INFO: Record<
+  BenchTier,
+  { level: 1 | 2 | 3; label: string; minutes: string; summary: string }
+> = {
+  starters: {
+    level: 1,
+    label: 'Starters first',
+    minutes: 'Bench breaks ties',
+    summary: 'The strongest five comes first; the bench gets the best of what is left.',
+  },
+  rotation: {
+    level: 2,
+    label: 'Rotation',
+    minutes: 'Bench counts half',
+    summary: 'Each bench player counts half as much as a starter, so the cap is shared between both.',
+  },
+  deep: {
+    level: 3,
+    label: 'Deep bench',
+    minutes: 'Bench counts fully',
+    summary: 'Every bench player counts as much as a starter: the strongest whole team that fits.',
+  },
+}
+
+/**
  * A point-in-time snapshot of one bench player in a saved lineup, copied at
  * save time like SavedLineupSlot. Bench players are never X Players and have
  * no slot, so they keep every position they can play instead.
@@ -102,11 +135,16 @@ export interface LineupPreferences {
   offenseWeight: number
   /**
    * Bench spots to fill after the starting five; 0 or absent means no bench.
-   * The starting five always ranks first, and the bench is the strongest
-   * that still fits under the same cap. Each bench player backs up a
+   * benchTier sets how much the bench counts against the starting five; both
+   * share the same cap. Each bench player backs up a
    * different position, so five cover PG, SG, SF, PF and C; a sixth is anyone.
    */
   benchSize?: number
+  /**
+   * How much the bench counts (see BenchTier). Absent means 'starters': the
+   * starting five always ranks first and the bench only breaks ties.
+   */
+  benchTier?: BenchTier
   /**
    * Regular players forced onto the bench, like requiredPlayerIds is for the
    * starting five. Ignored when there is no bench; X Players are skipped.

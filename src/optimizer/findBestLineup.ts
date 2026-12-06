@@ -152,16 +152,23 @@ function mergeFrontier(existing: Frontier, candidates: Cell[]): Frontier {
 }
 
 /**
- * How a player's value is scored. A starter's value is multiplied by
- * `starterScale`, which is larger than any bench's total value, so the
- * starting five always ranks first and the bench only breaks ties between
- * equally strong fives. With no bench the scale is 1, leaving values as-is.
+ * How a player's value is scored: a starter's value is multiplied by
+ * `starterScale` and a bench player's by `benchScale`, set by the bench tier.
+ * - starters: starterScale is larger than any bench's total value, so the
+ *   starting five always ranks first and the bench only breaks ties between
+ *   equally strong fives.
+ * - rotation: a starter counts twice, so a bench player is worth half.
+ * - deep: both count the same (M + 1 against M, where M tops any five's
+ *   total), so the strongest whole team wins and, among equal teams, the
+ *   one with the stronger five.
+ * With no bench both scales are 1, leaving values as-is.
  */
 interface Scoring {
   preferences: LineupPreferences
   benchSize: number
   bench: BenchLayout
   starterScale: number
+  benchScale: number
   extraLegendX: boolean
   /** Big 3 bonuses for the run in progress, by player id. */
   bonuses: Map<string, Big3Bonus>
@@ -180,21 +187,27 @@ function makeScoring(players: Player[], preferences: LineupPreferences): Scoring
   const bonuses = new Map(players.filter((p) => locked.includes(p.id)).map((p) => [p.id, superBig3Bonus(p)]))
   const boostLimit = preferences.superBig3 && locked.length === 0 ? SUPER_BIG3_SIZE : 0
   const base = { preferences, benchSize, bench: makeBenchLayout(benchSize), extraLegendX, bonuses, boostLimit }
-  if (benchSize === 0) return { ...base, starterScale: 1 }
+  if (benchSize === 0) return { ...base, starterScale: 1, benchScale: 1 }
+  const tier = preferences.benchTier ?? 'starters'
+  if (tier === 'rotation') return { ...base, starterScale: 2, benchScale: 1 }
   // Sized as if every player had the largest bonus (Team Big 3's 25% tops the
   // Super Big 3's 22%), so the scale holds in every run.
   const anyBonus = !!preferences.big3?.maxCount || !!preferences.superBig3
   const withBonus = (p: Player) => (anyBonus ? big3Bonus(p) : NO_BONUS)
   const maxValue = players.reduce((max, p) => Math.max(max, computeValue(p, preferences, withBonus(p))), 0)
-  return { ...base, starterScale: benchSize * maxValue + 1 }
+  if (tier === 'deep') {
+    const teamScale = POSITIONS.length * maxValue + 1
+    return { ...base, starterScale: teamScale + 1, benchScale: teamScale }
+  }
+  return { ...base, starterScale: benchSize * maxValue + 1, benchScale: 1 }
 }
 
 function benchValue(player: Player, scoring: Scoring): number {
-  return computeValue(player, scoring.preferences, scoring.bonuses.get(player.id))
+  return computeValue(player, scoring.preferences, scoring.bonuses.get(player.id)) * scoring.benchScale
 }
 
 function starterValue(player: Player, scoring: Scoring): number {
-  return benchValue(player, scoring) * scoring.starterScale
+  return computeValue(player, scoring.preferences, scoring.bonuses.get(player.id)) * scoring.starterScale
 }
 
 /** A starter's value with the Super Big 3 bonus the DP chose to give them. */
