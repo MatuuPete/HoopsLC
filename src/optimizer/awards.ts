@@ -19,20 +19,27 @@ const AWARD_TYPES = {
 /**
  * Current award holders and the stat bonus each one grants. Bonuses stack on
  * top of a player's catalog offense/defense everywhere stats are totalled, and
- * in both lineup optimization modes. Keyed by lower-cased player name so
- * catalog and hand-entered players both match; update this table when the
- * awards change. Awards with no holder yet are simply left out.
+ * in both lineup optimization modes. Keyed by player name in nameKey form
+ * (lower case, no periods) so catalog and hand-entered players both match,
+ * "AJ" and "A.J." alike; update this table when the awards change. Awards
+ * with no holder yet are simply left out.
  */
 const AWARDS: Record<string, Award> = {
-  'victor wembanyama': { ...AWARD_TYPES.playerOfTheWeek, offense: 5, defense: 0 },
-  'giannis antetokounmpo': { ...AWARD_TYPES.playerOfTheWeek, offense: 5, defense: 0 },
+  'victor wembanyama': { ...AWARD_TYPES.playerOfTheMonth, offense: 5, defense: 0 },
+  'giannis antetokounmpo': { ...AWARD_TYPES.playerOfTheMonth, offense: 5, defense: 0 },
+  'aj dybantsa': { ...AWARD_TYPES.rookieOfTheMonth, offense: 5, defense: 0 },
+  'yaxel lendeborg': { ...AWARD_TYPES.rookieOfTheMonth, offense: 5, defense: 0 },
   // Rookie of the Week: not awarded yet
-  // Player of the Month: not awarded yet
-  // Rookie of the Month: not awarded yet
+  // Player of the Week: not awarded yet
+}
+
+/** A name as AWARDS keys it: lower case, periods dropped, spaces collapsed. */
+function nameKey(name: string): string {
+  return name.replace(/\./g, '').trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 export function awardFor(name: string): Award | null {
-  return AWARDS[name.trim().toLowerCase()] ?? null
+  return AWARDS[nameKey(name)] ?? null
 }
 
 /** Offense including any award bonus. */

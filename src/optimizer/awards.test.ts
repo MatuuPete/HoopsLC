@@ -20,9 +20,16 @@ function makePlayer(name: string, overrides: Partial<Player> = {}): Player {
 
 describe('awards', () => {
   it('looks up an award by player name, ignoring case and surrounding spaces', () => {
-    expect(awardFor('Victor Wembanyama')).toMatchObject({ award: 'Player of the Week', offense: 5, defense: 0 })
-    expect(awardFor('  victor wembanyama ')).toMatchObject({ award: 'Player of the Week', offense: 5, defense: 0 })
-    expect(awardFor('Giannis Antetokounmpo')).toMatchObject({ award: 'Player of the Week', offense: 5, defense: 0 })
+    expect(awardFor('Victor Wembanyama')).toMatchObject({ award: 'Player of the Month', offense: 5, defense: 0 })
+    expect(awardFor('  victor wembanyama ')).toMatchObject({ award: 'Player of the Month', offense: 5, defense: 0 })
+    expect(awardFor('Giannis Antetokounmpo')).toMatchObject({ award: 'Player of the Month', offense: 5, defense: 0 })
+  })
+
+  it('gives AJ Dybantsa and Yaxel Lendeborg Rookie of the Month, with or without periods in a name', () => {
+    expect(awardFor('AJ Dybantsa')).toMatchObject({ award: 'Rookie of the Month', short: 'ROTM', offense: 5, defense: 0 })
+    expect(awardFor('A.J. Dybantsa')).toMatchObject({ award: 'Rookie of the Month', offense: 5, defense: 0 })
+    expect(awardFor('Yaxel Lendeborg')).toMatchObject({ award: 'Rookie of the Month', offense: 5, defense: 0 })
+    expect(effectiveOffense(makePlayer('A.J.  Dybantsa', { offense: 150 }))).toBe(155)
   })
 
   it('returns null for players without an award', () => {
