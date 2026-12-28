@@ -48,6 +48,13 @@ describe('diffXPoolImport', () => {
     expect(diffXPoolImport([amare], [typed])[0].status).toBe('changed')
   })
 
+  it('treats the Legend X version of a standard X Player as a separate player', () => {
+    const legend = { ...row, tier: 'legend' as const, offense: 297, defense: 203 }
+    expect(diffXPoolImport([legend], [existing])[0]).toMatchObject({ status: 'new', existing: null })
+    const stored: XPoolPlayer = { ...existing, id: '2', tier: 'legend', offense: 300, defense: 200 }
+    expect(diffXPoolImport([legend], [existing, stored])[0]).toMatchObject({ status: 'changed', existing: stored })
+  })
+
   it('marks a team change as changed', () => {
     expect(diffXPoolImport([{ ...row, team: 'NYK' }], [existing])[0].status).toBe('changed')
   })

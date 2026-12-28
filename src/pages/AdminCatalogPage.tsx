@@ -172,7 +172,7 @@ export function AdminCatalogPage() {
             }
             renderFields={(e) => <XPoolFields entry={e} />}
             onImport={(entries) => xPool.importBatch(entries.map((e) => e.row))}
-            doneNote="Owned X Players with the same names are linked and now match the pool, for every user."
+            doneNote="Owned X Players with the same name and tier are linked and now match the pool, for every user."
             format={{
               example: XPOOL_EXAMPLE,
               notes: (
@@ -588,7 +588,7 @@ function XPoolFields({ entry }: { entry: XPoolDiffEntry }) {
       <Delta label="Pos" from={existing?.positions.join('/')} to={row.positions.join('/')} />
       <Delta label="OFF" from={existing?.offense} to={row.offense} />
       <Delta label="DEF" from={existing?.defense} to={row.defense} />
-      {(row.tier === 'legend' || existing?.tier === 'legend') && (
+      {row.tier === 'legend' && (
         <Delta label="Tier" from={existing?.tier} to={row.tier} />
       )}
     </>

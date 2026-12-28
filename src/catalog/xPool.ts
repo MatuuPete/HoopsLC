@@ -97,14 +97,14 @@ export function parseXPoolImport(raw: string): XPoolImportRow[] {
   })
 }
 
+/** Compares a batch to the live pool. A player can be in it twice, as an X Player and as a Legend X. */
 export function diffXPoolImport(rows: XPoolImportRow[], existing: XPoolPlayer[]): XPoolDiffEntry[] {
   return rows.map((row) => {
-    const match = existing.find((p) => sameName(p.name, row.name))
+    const match = existing.find((p) => p.tier === row.tier && sameName(p.name, row.name))
     if (!match) return { row, status: 'new', existing: null }
     const unchanged =
       match.name === row.name &&
       match.team === row.team &&
-      match.tier === row.tier &&
       match.offense === row.offense &&
       match.defense === row.defense &&
       [...match.positions].sort().join() === [...row.positions].sort().join()

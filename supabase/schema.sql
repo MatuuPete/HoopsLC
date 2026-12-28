@@ -514,3 +514,71 @@ alter table settings add column if not exists bench_tier text not null default '
 alter table settings drop constraint if exists settings_bench_tier_check;
 alter table settings add constraint settings_bench_tier_check
   check (bench_tier in ('starters', 'rotation', 'deep'));
+
+-- X Pool: the same player can be both an X Player and a Legend X, as two
+-- separate pool entries. Pool entries are unique per name and tier, and the
+-- import only links an owned X Player to the entry of its own tier.
+-- Safe to re-run.
+create unique index if not exists x_pool_name_tier_key on x_pool (lower(name), x_tier);
+drop index if exists x_pool_name_key;
+
+create or replace function apply_x_pool_import(rows jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  import_row jsonb;
+  pool_id uuid;
+  pool_name text;
+begin
+  if not exists (select 1 from profiles where user_id = auth.uid() and is_admin) then
+    raise exception 'not authorized';
+  end if;
+
+  for import_row in select * from jsonb_array_elements(rows)
+  loop
+    pool_name := trim(import_row->>'name');
+
+    insert into x_pool (name, team, positions, x_tier, offense, defense, updated_at)
+    values (
+      pool_name,
+      import_row->>'team',
+      (select array_agg(value::text) from jsonb_array_elements_text(import_row->'positions')),
+      coalesce(import_row->>'tier', 'standard'),
+      (import_row->>'offense')::numeric,
+      (import_row->>'defense')::numeric,
+      now()
+    )
+    on conflict (lower(name), x_tier) do update
+      set name = excluded.name,
+          team = excluded.team,
+          positions = excluded.positions,
+          offense = excluded.offense,
+          defense = excluded.defense,
+          updated_at = now()
+    returning id into pool_id;
+
+    update players
+    set x_pool_id = pool_id
+    where is_x_player
+      and x_pool_id is null
+      and x_tier = coalesce(import_row->>'tier', 'standard')
+      and lower(replace(trim(name), '’', '''')) = lower(replace(pool_name, '’', ''''));
+
+    update players p
+    set name = x.name,
+        team = x.team,
+        positions = x.positions,
+        x_tier = x.x_tier,
+        offense = x.offense,
+        defense = x.defense
+    from x_pool x
+    where x.id = pool_id
+      and p.x_pool_id = pool_id;
+  end loop;
+end;
+$$;
+
+revoke execute on function apply_x_pool_import(jsonb) from anon;
