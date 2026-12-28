@@ -28,16 +28,16 @@ const STEPS: Step[] = [
             counts against your salary cap.
           </li>
           <li>
-            Check the <Ui>Positions</Ui>. They come from the catalog, but you can switch on any extra
-            positions the player can cover.
+            Check the <Ui>Positions</Ui>. They come from the catalog. You can change them, but the next
+            catalog refresh sets them back to the catalog's.
           </li>
           <li>
             Click <Ui>Add to roster</Ui>.
           </li>
         </ol>
         <p>
-          You don't need to type in catalog price, offense or defense. They come from the catalog and
-          update on their own whenever the catalog is refreshed. The only number you keep up to date is
+          You don't need to type in catalog price, offense or defense. They come from the catalog and,
+          like positions, update on their own whenever the catalog is refreshed. The only number you keep up to date is
           base salary.
         </p>
         <p>

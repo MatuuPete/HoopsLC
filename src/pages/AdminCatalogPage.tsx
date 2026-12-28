@@ -140,7 +140,7 @@ export function AdminCatalogPage() {
             wrongTab={looksLike(raw.catalog) === 'xpool' ? { label: 'X Pool', onMove: () => moveTo('xpool') } : null}
             renderFields={(e) => <CatalogFields entry={e} />}
             onImport={(entries) => catalog.importBatch(entries.map((e) => e.row))}
-            doneNote="Owned players linked to these catalog players now show the new prices and ratings."
+            doneNote="Owned players linked to these catalog players now show the new positions, prices and ratings."
             format={{
               example: CATALOG_EXAMPLE,
               notes: (
