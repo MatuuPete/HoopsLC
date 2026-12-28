@@ -60,6 +60,10 @@ const STEPS: Step[] = [
           lets them join that team's Big 3. X Players always cost 999 salary.
         </p>
         <p>
+          If their positions are wrong, change them with the pencil icon on their row. That only affects
+          your roster, and the next X Pool update for that player sets them back to the pool's.
+        </p>
+        <p>
           Not in the pool? Choose <Ui>Add a custom X Player</Ui> at the bottom and enter them by hand:
         </p>
         <ol>

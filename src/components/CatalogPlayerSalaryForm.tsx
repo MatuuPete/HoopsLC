@@ -13,7 +13,7 @@ interface CatalogPlayerSalaryFormProps {
   onCancel: () => void
 }
 
-function ReadOnlyStat({ label, value }: { label: string; value: number }) {
+export function ReadOnlyStat({ label, value }: { label: string; value: number | string }) {
   return (
     <div className="flex flex-col gap-1">
       <span className="text-xs text-muted">{label}</span>

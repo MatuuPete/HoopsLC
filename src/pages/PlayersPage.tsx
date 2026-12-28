@@ -4,6 +4,7 @@ import { useCatalog } from '../data/useCatalog'
 import { useXPool } from '../data/useXPool'
 import { XPoolPicker } from '../components/XPoolPicker'
 import type { XPoolPlayer } from '../catalog/xPool'
+import { XPoolPositionsForm } from '../components/XPoolPositionsForm'
 import { PlayerForm } from '../components/PlayerForm'
 import { CatalogPlayerPicker } from '../components/CatalogPlayerPicker'
 import { CatalogPlayerSalaryForm } from '../components/CatalogPlayerSalaryForm'
@@ -23,6 +24,7 @@ type Mode =
   | { kind: 'edit-catalog'; player: Player }
   | { kind: 'pick-x' }
   | { kind: 'x-form'; editing?: Player }
+  | { kind: 'edit-x-pool'; player: Player }
 
 export function PlayersPage() {
   const { players, loading, error, addPlayer, editPlayer, removePlayer } = usePlayers()
@@ -41,7 +43,8 @@ export function PlayersPage() {
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null)
 
   function openEditor(player: Player) {
-    setMode(player.isXPlayer ? { kind: 'x-form', editing: player } : { kind: 'edit-catalog', player })
+    if (player.xPoolId) setMode({ kind: 'edit-x-pool', player })
+    else setMode(player.isXPlayer ? { kind: 'x-form', editing: player } : { kind: 'edit-catalog', player })
   }
 
   async function handleDelete(id: string) {
@@ -55,6 +58,11 @@ export function PlayersPage() {
     } else {
       await addPlayer(player)
     }
+    setMode({ kind: 'closed' })
+  }
+
+  async function handleEditPoolSubmit(existing: Player, positions: Player['positions']) {
+    await editPlayer(existing.id, { ...existing, positions })
     setMode({ kind: 'closed' })
   }
 
@@ -190,6 +198,15 @@ export function PlayersPage() {
               ownedPoolIds={ownedPoolIds}
               onSelect={handleAddFromPool}
               onCustom={() => setMode({ kind: 'x-form' })}
+              onCancel={() => setMode({ kind: 'closed' })}
+            />
+          )}
+
+          {mode.kind === 'edit-x-pool' && (
+            <XPoolPositionsForm
+              key={mode.player.id}
+              player={mode.player}
+              onSubmit={(positions) => handleEditPoolSubmit(mode.player, positions)}
               onCancel={() => setMode({ kind: 'closed' })}
             />
           )}
