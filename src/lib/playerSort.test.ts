@@ -32,9 +32,9 @@ describe('sortPlayers', () => {
   })
 
   it('counts award bonuses toward power', () => {
-    const wemby = makePlayer({ id: 'wemby', name: 'Victor Wembanyama', offense: 50, defense: 50 })
+    const reaves = makePlayer({ id: 'reaves', name: 'Austin Reaves', offense: 50, defense: 50 })
     const twin = makePlayer({ id: 'twin', offense: 51, defense: 51 })
-    expect(ids(sortPlayers([twin, wemby], { key: 'power', dir: 'desc' }))).toEqual(['wemby', 'twin'])
+    expect(ids(sortPlayers([twin, reaves], { key: 'power', dir: 'desc' }))).toEqual(['reaves', 'twin'])
   })
 
   it('sorts by power per salary', () => {

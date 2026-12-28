@@ -25,10 +25,9 @@ const AWARD_TYPES = {
  * with no holder yet are simply left out.
  */
 const AWARDS: Record<string, Award> = {
-  'victor wembanyama': { ...AWARD_TYPES.playerOfTheMonth, offense: 5, defense: 0 },
-  'giannis antetokounmpo': { ...AWARD_TYPES.playerOfTheMonth, offense: 5, defense: 0 },
+  'austin reaves': { ...AWARD_TYPES.playerOfTheMonth, offense: 5, defense: 0 },
+  'jayson tatum': { ...AWARD_TYPES.playerOfTheMonth, offense: 5, defense: 0 },
   'aj dybantsa': { ...AWARD_TYPES.rookieOfTheMonth, offense: 5, defense: 0 },
-  'yaxel lendeborg': { ...AWARD_TYPES.rookieOfTheMonth, offense: 5, defense: 0 },
   // Rookie of the Week: not awarded yet
   // Player of the Week: not awarded yet
 }
